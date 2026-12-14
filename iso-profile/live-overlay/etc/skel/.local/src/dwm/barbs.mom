@@ -14,8 +14,8 @@
 .SP
 .RULE
 .SP
-.SP
-Start by trying out some key bindings to navigate this document: 
+.PP
+Start by trying out some key bindings to navigate this document:
 .LI
 .ITEM
 Press \fBs\fP to fit text to your window
@@ -26,7 +26,7 @@ Navigate the document with \fBh/j/k/l\fP
 .ITEM 
 \fBShift+K\fP and \fBShift+J\fP zooms in and out
 .ITEM 
-\fBSuper+f\fP to toggles fullscreen
+\fBSuper+f\fP toggles fullscreen
 .ITEM
 \fBq\fP to quit
 .ITEM 
@@ -36,6 +36,7 @@ Navigate the document with \fBh/j/k/l\fP
 .ITEM
 \fBSuper+F1\fP shows this document at any time
 .LIST OFF
+.PP
 Super is the key usually printed with a Windows logo; some keyboards label it Mod, Meta or Command. On Aegix, Caps Lock also works as Super.
 .HEADING 1 "Welcome! Yokoso! Bienvenidos! Willkommen!"
 .HEADING 2 "Principles of the system"
