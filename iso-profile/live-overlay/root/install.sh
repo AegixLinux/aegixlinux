@@ -265,7 +265,7 @@ mount "$boot_partition" /mnt/boot
 ### base system install
 ### -------------------------------
 log "Installing base system (Aegix/Artix + runit)..."
-PKGS_BASE=(base base-devel linux linux-firmware grub efibootmgr sudo vim neovim nano less man-db man-pages xorg-server xorg-xinit go zsh)
+PKGS_BASE=(base base-devel linux linux-lts linux-firmware grub efibootmgr sudo vim neovim nano less man-db man-pages xorg-server xorg-xinit go zsh)
 PKGS_FS=(dosfstools e2fsprogs btrfs-progs)
 PKGS_MISC=(openssh cryptsetup lvm2 brightnessctl htop networkmanager inetutils)
 PKGS_RUNIT=(runit elogind-runit networkmanager-runit openssh-runit openntpd openntpd-runit cronie cronie-runit lvm2-runit)
@@ -404,6 +404,17 @@ fi
 
 # Boot timeout and cosmetics
 sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=14/' /etc/default/grub
+
+# Two kernels: linux is the default, linux-lts is the fallback for when a
+# kernel update will not boot. Without GRUB_TOP_LEVEL, grub-mkconfig sorts
+# linux-lts first and makes it the default. GRUB_DISABLE_SUBMENU lists both at
+# the top of the menu, so the fallback is one arrow key away, not in a submenu.
+grep -q '^GRUB_TOP_LEVEL=' /etc/default/grub || echo 'GRUB_TOP_LEVEL="/boot/vmlinuz-linux"' >> /etc/default/grub
+if grep -q '^#\?GRUB_DISABLE_SUBMENU=' /etc/default/grub; then
+  sed -i 's/^#\?GRUB_DISABLE_SUBMENU=.*/GRUB_DISABLE_SUBMENU=y/' /etc/default/grub
+else
+  echo 'GRUB_DISABLE_SUBMENU=y' >> /etc/default/grub
+fi
 
 # Install GRUB based on boot mode
 if [[ "\${BOOT_MODE}" == "uefi" ]]; then

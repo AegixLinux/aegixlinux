@@ -13,3 +13,4 @@ The contract:
   entry. Site-only changes do not get an entry either: this file is the
   story of the ISO.
 -->
+- **LTS fallback kernel**: new installs get `linux-lts` alongside `linux`. Both appear at the top of the GRUB menu, with `linux` as the default, so if a kernel update ever fails to boot, the long-term-support kernel is one arrow key away instead of a trip to a rescue USB.
