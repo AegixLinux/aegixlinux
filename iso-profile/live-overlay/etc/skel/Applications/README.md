@@ -13,20 +13,18 @@ chmod +x ~/Applications/Something-1.2.3.AppImage
 ~/Applications/Something-1.2.3.AppImage
 ```
 
-## Letting Aegix manage it for you
+## Putting it in the app menu
 
-Aegix ships tooling that registers an AppImage with your desktop, so it shows
-up in the launcher with a proper name and icon instead of living as a loose
-file you have to remember:
+`aegix-appimage` registers an AppImage with your desktop: it writes a
+`.desktop` entry and extracts the icon, so the app appears with its name and
+icon under Apps in the master menu (`Super + M`).
 
 ```sh
 aegix-appimage add ~/Applications/Something-1.2.3.AppImage
 aegix-appimage list
-aegix-appimage-tui          # interactive manager
 ```
 
-Under the hood it writes a `.desktop` entry and extracts the icon; the
-registry lives in `~/.config/aegix/appimages.json` (per-machine, not synced).
+The registry lives in `~/.config/aegix/appimages.json` (per-machine, not synced).
 
 ## Prefer a real package when one exists
 

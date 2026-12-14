@@ -420,7 +420,7 @@ setup_user_directories() {
     mkdir -p /home/$user_name/Videos/obs
     mkdir -p /home/$user_name/code
     # AppImages have a documented home so users have somewhere obvious to put
-    # them; the README explains the format and the aegix-appimage tooling.
+    # them; the README explains the format and aegix-appimage.
     mkdir -p /home/$user_name/Applications
 
     # Copy background image to user's home if available

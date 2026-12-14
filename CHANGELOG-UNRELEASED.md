@@ -13,4 +13,7 @@ The contract:
   entry. Site-only changes do not get an entry either: this file is the
   story of the ISO.
 -->
+- **Special character picker** (`Super + Shift + \``): 243 characters, up from 88, each with a name and search tags, so typing `acute`, `arrow` or `euro` finds what you want. Contributed from Mason's machine. The terminal version, `special-chars`, reads the same tagged list.
+- **Leaner `~/.local/bin`**: removed 14 unused scripts. Seven Wayland-era AppImage helpers (`aegix-appimage` itself stays and still adds AppImages to the app menu), the duplicate emoji pickers `emojimenu-aegix`, `rofi-emoji` and `aegix-emoji` (`dmenuunicode` on `Super + \`` stays), the duplicate time zone tools `aegix-timezone-switcher`, `eastern-time` and `pacific-time` (`dmenu-tz-switcher`, from the clock and the menu, stays), and `ploop`, an old VPN keep-alive.
+- **The modifier key is called Super everywhere**: the `Super + F1` guide, the dwm README and aegixlinux.org used to call it Ultra.
 - **LTS fallback kernel**: new installs get `linux-lts` alongside `linux`. Both appear at the top of the GRUB menu, with `linux` as the default, so if a kernel update ever fails to boot, the long-term-support kernel is one arrow key away instead of a trip to a rescue USB.

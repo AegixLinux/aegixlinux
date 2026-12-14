@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# Quick switch to Eastern Time
-exec "$HOME/.local/bin/aegix-timezone-switcher" eastern

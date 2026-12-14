@@ -1,88 +1,243 @@
-à
-á
-â
-ä
-æ
-ã
-å
-ā
-ă
-ą
-ç
-ć
-č
-ĉ
-ċ
-ď
-đ
-è
-é
-ê
-ë
-ē
-ė
-ę
-ě
-ĝ
-ğ
-ġ
-ģ
-ĥ
-ħ
-ì
-í
-î
-ï
-ĩ
-ī
-į
-ı
-ĵ
-ķ
-ĺ
-ļ
-ľ
-ł
-ñ
-ń
-ň
-ņ
-ŋ
-ò
-ó
-ô
-ö
-õ
-ø
-ō
-ŏ
-ő
-œ
-ŕ
-ř
-ŗ
-ś
-š
-ş
-ŝ
-ș
-ť
-ţ
-ț
-ù
-ú
-û
-ü
-ũ
-ū
-ŭ
-ů
-ű
-ų
-ŵ
-ý
-ÿ
-ŷ
-ź
-ž
-ż
+à; a-grave; a accent
+á; a-acute; a accent
+â; a-circumflex; a accent
+ä; a-umlaut; a accent german
+æ; ae-ligature; ae
+ã; a-tilde; a accent
+å; a-ring; a accent
+ā; a-macron; a accent
+ă; a-breve; a accent
+ą; a-ogonek; a accent
+ç; c-cedilla; c accent
+ć; c-acute; c accent
+č; c-caron; c accent
+ĉ; c-circumflex; c accent
+ċ; c-dot; c accent
+ď; d-caron; d accent
+đ; d-stroke; d accent
+è; e-grave; e accent
+é; e-acute; e accent
+ê; e-circumflex; e accent
+ë; e-umlaut; e accent
+ē; e-macron; e accent
+ė; e-dot; e accent
+ę; e-ogonek; e accent
+ě; e-caron; e accent
+ĝ; g-circumflex; g accent
+ğ; g-breve; g accent
+ġ; g-dot; g accent
+ģ; g-cedilla; g accent
+ĥ; h-circumflex; h accent
+ħ; h-stroke; h accent
+ì; i-grave; i accent
+í; i-acute; i accent
+î; i-circumflex; i accent
+ï; i-umlaut; i accent
+ĩ; i-tilde; i accent
+ī; i-macron; i accent
+į; i-ogonek; i accent
+ı; i-dotless; i accent
+ĵ; j-circumflex; j accent
+ķ; k-cedilla; k accent
+ĺ; l-acute; l accent
+ļ; l-cedilla; l accent
+ľ; l-caron; l accent
+ł; l-stroke; l accent
+ñ; n-tilde; n accent
+ń; n-acute; n accent
+ň; n-caron; n accent
+ņ; n-cedilla; n accent
+ŋ; eng; n accent
+ò; o-grave; o accent
+ó; o-acute; o accent
+ô; o-circumflex; o accent
+ö; o-umlaut; o accent german
+õ; o-tilde; o accent
+ø; o-slash; o accent
+ō; o-macron; o accent
+ŏ; o-breve; o accent
+ő; o-double-acute; o accent
+œ; oe-ligature; oe
+ŕ; r-acute; r accent
+ř; r-caron; r accent
+ŗ; r-cedilla; r accent
+ś; s-acute; s accent
+š; s-caron; s accent
+ş; s-cedilla; s accent
+ŝ; s-circumflex; s accent
+ș; s-comma; s accent
+ť; t-caron; t accent
+ţ; t-cedilla; t accent
+ț; t-comma; t accent
+ù; u-grave; u accent
+ú; u-acute; u accent
+û; u-circumflex; u accent
+ü; u-umlaut; u accent german
+ũ; u-tilde; u accent
+ū; u-macron; u accent
+ŭ; u-breve; u accent
+ů; u-ring; u accent
+ű; u-double-acute; u accent
+ų; u-ogonek; u accent
+ŵ; w-circumflex; w accent
+ý; y-acute; y accent
+ÿ; y-umlaut; y accent
+ŷ; y-circumflex; y accent
+ź; z-acute; z accent
+ž; z-caron; z accent
+ż; z-dot; z accent
+ß; eszett; german ss double-s
+À; A-grave; A accent
+Á; A-acute; A accent
+Â; A-circumflex; A accent
+Ä; A-umlaut; A accent german
+Æ; AE-ligature; AE
+Ã; A-tilde; A accent
+Å; A-ring; A accent
+È; E-grave; E accent
+É; E-acute; E accent
+Ê; E-circumflex; E accent
+Ë; E-umlaut; E accent
+Ì; I-grave; I accent
+Í; I-acute; I accent
+Î; I-circumflex; I accent
+Ï; I-umlaut; I accent
+Ñ; N-tilde; N accent
+Ò; O-grave; O accent
+Ó; O-acute; O accent
+Ô; O-circumflex; O accent
+Ö; O-umlaut; O accent german
+Õ; O-tilde; O accent
+Ø; O-slash; O accent
+Œ; OE-ligature; OE
+Ù; U-grave; U accent
+Ú; U-acute; U accent
+Û; U-circumflex; U accent
+Ü; U-umlaut; U accent german
+Ý; Y-acute; Y accent
+±; plus-minus; math plusminus
+≈; approximately; math approx almost
+≠; not-equal; math notequal
+≤; less-equal; math lessequal
+≥; greater-equal; math greaterequal
+∞; infinity; math infinite
+∑; sum; math summation
+∏; product; math prod
+∫; integral; math calculus
+∂; partial; math derivative
+√; square-root; math sqrt root
+∆; delta; math greek triangle
+π; pi; math greek
+µ; mu; math greek micro
+α; alpha; math greek
+β; beta; math greek
+γ; gamma; math greek
+θ; theta; math greek
+λ; lambda; math greek
+σ; sigma; math greek
+ω; omega; math greek
+°; degree; math temperature angle
+¹; superscript-1; math super exponent
+²; superscript-2; math super exponent squared
+³; superscript-3; math super exponent cubed
+⁴; superscript-4; math super exponent
+⁰; superscript-0; math super exponent
+½; one-half; fraction math
+⅓; one-third; fraction math
+⅔; two-thirds; fraction math
+¼; one-quarter; fraction math
+¾; three-quarters; fraction math
+←; left-arrow; arrow left
+→; right-arrow; arrow right
+↑; up-arrow; arrow up
+↓; down-arrow; arrow down
+↔; left-right-arrow; arrow leftright horizontal
+↕; up-down-arrow; arrow updown vertical
+⇐; left-double-arrow; arrow left double
+⇒; right-double-arrow; arrow right double implies
+⇔; left-right-double-arrow; arrow iff double
+⟵; long-left-arrow; arrow left long
+⟶; long-right-arrow; arrow right long
+⟷; long-left-right-arrow; arrow leftright long
+·; middle-dot; punctuation dot centered
+…; ellipsis; punctuation dots
+‚; single-low-quote; punctuation quote
+„; double-low-quote; punctuation quote german
+"; left-double-quote; punctuation quote
+"; right-double-quote; punctuation quote
+'; left-single-quote; punctuation quote apostrophe
+'; right-single-quote; punctuation quote apostrophe
+–; en-dash; punctuation dash
+—; em-dash; punctuation dash
+©; copyright; legal symbol
+®; registered; legal symbol trademark
+™; trademark; legal symbol
+§; section; legal symbol paragraph
+¶; pilcrow; paragraph symbol
+†; dagger; symbol footnote
+‡; double-dagger; symbol footnote
+‰; per-mille; math symbol percent
+¢; cent; currency money
+£; pound; currency money british
+¥; yen; currency money japanese
+€; euro; currency money european
+¤; currency; currency money generic
+ª; feminine-ordinal; superscript a
+º; masculine-ordinal; superscript o
+¡; inverted-exclamation; punctuation spanish
+¿; inverted-question; punctuation spanish
+★; star-filled; star black
+☆; star-outline; star white
+✦; star-four-point; star
+✧; star-four-point-outline; star
+✩; star-outlined; star
+✪; star-circled; star
+✰; star-shadowed; star
+♔; king-white; chess white
+♕; queen-white; chess white
+♖; rook-white; chess white
+♗; bishop-white; chess white
+♘; knight-white; chess white
+♙; pawn-white; chess white
+♚; king-black; chess black
+♛; queen-black; chess black
+♜; rook-black; chess black
+♝; bishop-black; chess black
+♞; knight-black; chess black
+♟; pawn-black; chess black
+♩; quarter-note; music note
+♪; eighth-note; music note
+♫; beamed-eighth-notes; music note
+♬; beamed-sixteenth-notes; music note
+♭; flat; music
+♮; natural; music
+♯; sharp; music
+☿; mercury; planet astronomy
+♁; earth; planet astronomy
+♃; jupiter; planet astronomy
+♄; saturn; planet astronomy
+♅; uranus; planet astronomy
+♆; neptune; planet astronomy
+♇; pluto; planet astronomy
+☉; sun-symbol; astronomy sun
+☽; moon-first-quarter; astronomy moon
+☾; moon-last-quarter; astronomy moon
+▲; triangle-up-filled; triangle shape
+△; triangle-up-outline; triangle shape
+▼; triangle-down-filled; triangle shape
+▽; triangle-down-outline; triangle shape
+◀; triangle-left-filled; triangle shape
+◁; triangle-left-outline; triangle shape
+▶; triangle-right-filled; triangle shape play
+▷; triangle-right-outline; triangle shape
+■; square-filled; square shape
+□; square-outline; square shape
+▪; square-small; square shape
+●; circle-filled; circle shape dot
+○; circle-outline; circle shape
+◆; diamond-filled; diamond shape
+◇; diamond-outline; diamond shape
+◉; bullseye; circle target
+◎; double-circle; circle shape
+◐; half-circle-left; circle shape
+◑; half-circle-right; circle shape
