@@ -30,4 +30,4 @@ export XCURSOR_THEME="$THEME"
 export XCURSOR_SIZE="$SIZE"
 
 echo "✓ Cursor set to: $THEME (size $SIZE)"
-echo "  Restart dwm (Mod+Shift+Q) to apply to all applications"
+echo "  Renew dwm (Super+Backspace → renew dwm) to apply to all applications"
