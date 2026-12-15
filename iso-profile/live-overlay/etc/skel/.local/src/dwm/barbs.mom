@@ -152,7 +152,7 @@ If you're unfamiliar, it will be fun to wrap your head around how this stack lay
 .ITEM
 \f(CWSuper+w\fP \(en Web browser (Brave by default)
 .ITEM
-\f(CWSuper+W\fP \(en nmtui (for connecting to wireless internet)
+\f(CWSuper+W\fP \(en Wi-Fi menu (connect to wireless networks)
 .ITEM
 \f(CWSuper+n\fP \(en vimwiki (for notes)
 .ITEM
@@ -192,17 +192,11 @@ There are nine tags, active tags are highlighted in the top left.
 .ITEM
 \f(CWSuper+F1\fP \(en Show this document
 .ITEM
-\f(CWSuper+F2\fP \(en Watch tutorial videos on a subject
+\f(CWSuper+F2\fP \(en Aegix tutorial videos (coming soon)
 .ITEM
 \f(CWSuper+F3\fP \(en Select screen/display to use
 .ITEM
 \f(CWSuper+F4\fP \(en pulsemixer (audio control)
-.ITEM
-\f(CWSuper+F6\fP \(en Transmission torrent client (not installed by default)
-.ITEM
-\f(CWSuper+F7\fP \(en Toggle on/off transmission client via dmenu
-.ITEM
-\f(CWSuper+F8\fP \(en Check mail, if mutt-wizard is configured. (Run \f(CWmw add\fP to set up.)
 .ITEM
 \f(CWSuper+F9\fP \(en Mount a USB drive/hard drive or Android
 .ITEM
@@ -239,7 +233,7 @@ There are nine tags, active tags are highlighted in the top left.
 .ITEM
 \f(CWSuper+-\fP \(en Decrease volume (holding shift increases amount)
 .ITEM
-\f(CWSuper++\fP \(en Increase volume (holding shift increases amount)
+\f(CWSuper+=\fP \(en Increase volume (holding shift increases amount)
 .\".ITEM
 .\"\f(CWSuper+[\fP \(en Back 10 seconds (holding shift moves by one minute)
 .\".ITEM
@@ -260,8 +254,6 @@ Recording shortcuts will output into \f(CW~\fP, with timestamp-based naming.
 \f(CWSuper+PrintScreen\fP \(en Opens dmenu menu to select kind of audio/video recording
 .ITEM
 \f(CWSuper+Delete\fP \(en Kills any recording started in the above way.
-.ITEM
-\f(CWSuper+Shift+c\fP \(en Toggles a webcam in the bottom right for screencasting.
 .ITEM
 \f(CWSuper+ScrollLock\fP \(en Toggle screenkey (if installed) to show keypresses
 .LIST OFF
