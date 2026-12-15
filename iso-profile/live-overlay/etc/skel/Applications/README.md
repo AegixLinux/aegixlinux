@@ -15,13 +15,14 @@ chmod +x ~/Applications/Something-1.2.3.AppImage
 
 ## Putting it in the app menu
 
-`aegix-appimage` registers an AppImage with your desktop: it writes a
-`.desktop` entry and extracts the icon, so the app appears with its name and
-icon under Apps in the master menu (`Super + M`).
+`aegix-appimage` registers the AppImages in this folder with your desktop: it
+writes a `.desktop` entry for each and extracts its icon, so the app appears
+with its name and icon under Apps in the master menu (`Super + M`).
 
 ```sh
-aegix-appimage add ~/Applications/Something-1.2.3.AppImage
-aegix-appimage list
+aegix-appimage scan     # register every AppImage in ~/Applications
+aegix-appimage list     # show what is registered
+aegix-appimage clean    # remove entries whose AppImage is gone
 ```
 
 The registry lives in `~/.config/aegix/appimages.json` (per-machine, not synced).
