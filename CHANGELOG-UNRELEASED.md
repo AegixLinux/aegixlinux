@@ -14,4 +14,6 @@ The contract:
   story of the ISO.
 -->
 
+- Password menu (`passmenu-secure`) works on X11: it now opens in dmenu, and `--type` types with xdotool. It previously looked only for Wayland menus and could not start.
+- `vpn`: keeps a session log that says why a connection dropped, and can stop idle timeouts with the new `vpn-keepalive` (set `VPN_KEEPALIVE_TARGETS` in the config).
 - File manager: the trash now works in pcmanfm, removable drives mount from the sidebar, and right-click has a "Delete permanently" action that asks first.

@@ -60,14 +60,8 @@ fi
 
 # Function to find best available menu program
 find_menu_program() {
-    if command -v fuzzel >/dev/null 2>&1; then
-        echo "fuzzel --dmenu --prompt='🔐 Password: ' --lines=15 --width=40"
-    elif command -v tofi >/dev/null 2>&1; then
-        echo "tofi --prompt-text='🔐 Password: ' --height=40% --width=40%"
-    elif command -v wmenu >/dev/null 2>&1; then
-        echo "wmenu -i -l 15 -p '🔐 Password:'"
-    elif command -v dmenu-wl >/dev/null 2>&1; then
-        echo "dmenu-wl -i -l 15 -p '🔐 Password:'"
+    if command -v dmenu >/dev/null 2>&1; then
+        echo "dmenu -i -l 15 -p 'Password:'"
     else
         return 1
     fi
@@ -94,24 +88,17 @@ secure_clip() {
     local password="$1"
     local pass_name="$2"
 
-    # Identify clipboard commands based on display server
-    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
-        local copy_cmd=(wl-copy)
-        local paste_cmd=(wl-paste -n)
-        local clear_cmd=(wl-copy --clear)
-        local display_name="$WAYLAND_DISPLAY"
-
-        # Add paste-once flag if requested
-        if [[ $paste_once -eq 1 ]]; then
-            copy_cmd+=(--paste-once)
-        fi
-    elif [[ -n ${DISPLAY:-} ]]; then
-        local copy_cmd=(xclip -selection clipboard)
-        local paste_cmd=(xclip -o -selection clipboard)
-        local display_name="$DISPLAY"
-    else
-        notify critical "Display Error" "No X11 or Wayland display detected" 5000
+    if [[ -z ${DISPLAY:-} ]]; then
+        notify critical "Display Error" "No X11 display detected" 5000
         exit 1
+    fi
+    local copy_cmd=(xclip -selection clipboard)
+    local paste_cmd=(xclip -o -selection clipboard)
+    local display_name="$DISPLAY"
+
+    # xclip gives up the clipboard after serving one paste
+    if [[ $paste_once -eq 1 ]]; then
+        copy_cmd+=(-loops 1)
     fi
 
     # Kill any existing clipboard clearing processes for this script
@@ -160,11 +147,7 @@ secure_clip() {
 						echo "$before" | base64 -d | "${copy_cmd[@]}" 2>/dev/null
 						notify-send "Clipboard Restored" "Previous clipboard content restored" -t 1000 --urgency=low
 					else
-						if [[ -n \${WAYLAND_DISPLAY:-} ]]; then
-							wl-copy --clear 2>/dev/null || echo -n "" | wl-copy
-						else
-							echo -n "" | "${copy_cmd[@]}"
-						fi
+						echo -n "" | "${copy_cmd[@]}"
 						notify-send "Clipboard Cleared" "Password removed from clipboard" -t 1000 --urgency=low
 					fi
 				fi
@@ -181,7 +164,7 @@ if [[ ! -d "$PASSWORD_STORE" ]]; then
 fi
 
 # Find menu program
-MENU_CMD=$(find_menu_program)
+MENU_CMD=$(find_menu_program) || MENU_CMD=""
 if [[ -z "$MENU_CMD" ]]; then
     notify critical "Menu Error" \
         "No compatible menu program found" 5000
@@ -236,15 +219,15 @@ if [[ $typeit -eq 0 ]]; then
     secure_clip "$pass_value" "$password"
 else
     # Type mode
-    if command -v ydotool >/dev/null 2>&1; then
+    if command -v xdotool >/dev/null 2>&1; then
         sleep 0.2
-        echo -n "$pass_value" | ydotool type --file -
+        echo -n "$pass_value" | xdotool type --clearmodifiers --file -
         notify normal "Password Typed" \
             "Typed password for: $password" \
             1000
     else
         notify critical "Type Error" \
-            "ydotool not found - cannot type password" 5000
+            "xdotool not found - cannot type password" 5000
         exit 1
     fi
 fi

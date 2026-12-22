@@ -1,6 +1,6 @@
 #!/bin/sh
-# mdcopy — copy a file's contents to the system clipboard.
-# Works on both X11 (xclip) and Wayland (wl-copy); auto-detects.
+# mdcopy: copy a file's contents to the system clipboard.
+# Uses xclip.
 # Usage: mdcopy <file>   (defaults to circleback.md in the current dir)
 
 set -eu
@@ -12,19 +12,11 @@ if [ ! -f "$file" ]; then
 	exit 1
 fi
 
-if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
-	wl-copy < "$file"
-	copier="wl-copy"
-elif command -v xclip >/dev/null 2>&1; then
-	xclip -selection clipboard < "$file"
-	copier="xclip"
-elif command -v wl-copy >/dev/null 2>&1; then
-	wl-copy < "$file"
-	copier="wl-copy"
-else
-	echo "mdcopy: need xclip (X11) or wl-copy (Wayland) on PATH" >&2
+if ! command -v xclip >/dev/null 2>&1; then
+	echo "mdcopy: need xclip on PATH" >&2
 	exit 1
 fi
+xclip -selection clipboard < "$file"
 
 bytes=$(wc -c < "$file" | tr -d ' ')
-echo "Copied $bytes bytes from $file to clipboard ($copier)."
+echo "Copied $bytes bytes from $file to clipboard."
