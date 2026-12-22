@@ -124,34 +124,24 @@ secure_clip() {
             "$pass_name → clipboard (clears in ${CLIPBOARD_TIMEOUT}s)" \
             $NOTIFICATION_TIMEOUT
 
-        # Background process to clear clipboard
+        # Background process to restore or clear the clipboard. It gets a hash,
+        # never the password, and runs under its own name so the pkill above
+        # can replace it when another password is copied.
         (
-            # Use a special process name so we can kill it if needed
-            exec -a "$sleep_argv0" bash <<-EOF
-				trap 'exit 0' TERM
-				sleep $CLIPBOARD_TIMEOUT
-
-				# Get current clipboard to check if it's still our password
-				current="\$("${paste_cmd[@]}" 2>/dev/null | base64)" || current=""
-				expected="\$(echo -n "$password" | base64)"
-
-				# Only restore if clipboard still contains our password
-				if [[ "\$current" == "\$expected" ]]; then
-					# Clear clipboard managers that store history in plaintext
-					if command -v qdbus >/dev/null 2>&1; then
-						qdbus org.kde.klipper /klipper org.kde.klipper.klipper.clearClipboardHistory &>/dev/null || true
-					fi
-
-					# Restore previous clipboard or clear it
-					if [[ -n "$before" ]]; then
-						echo "$before" | base64 -d | "${copy_cmd[@]}" 2>/dev/null
-						notify-send "Clipboard Restored" "Previous clipboard content restored" -t 1000 --urgency=low
-					else
-						echo -n "" | "${copy_cmd[@]}"
-						notify-send "Clipboard Cleared" "Password removed from clipboard" -t 1000 --urgency=low
-					fi
-				fi
-			EOF
+            export PM_HASH PM_BEFORE="$before" PM_TIMEOUT="$CLIPBOARD_TIMEOUT"
+            PM_HASH="$(printf '%s' "$password" | sha256sum)"
+            exec -a "$sleep_argv0" bash -c '
+                trap "exit 0" TERM
+                sleep "$PM_TIMEOUT"
+                current="$(xclip -o -selection clipboard 2>/dev/null | sha256sum)"
+                # Leave the clipboard alone if something else was copied since
+                [ "$current" = "$PM_HASH" ] || exit 0
+                if command -v qdbus >/dev/null 2>&1; then
+                    qdbus org.kde.klipper /klipper org.kde.klipper.klipper.clearClipboardHistory || true
+                fi
+                printf "%s" "$PM_BEFORE" | base64 -d | xclip -selection clipboard
+                notify-send "Clipboard Cleared" "Password removed from clipboard" -t 1000 --urgency=low
+            '
         ) >/dev/null 2>&1 & disown
     fi
 }
