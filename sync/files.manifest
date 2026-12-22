@@ -21,6 +21,8 @@ ship	.config/zsh/
 ship	.local/share/barbs/
 ship	.local/share/rushes/
 ship	.local/bin/rushes
+ship	.local/bin/fm-delete-permanently
+ship	.local/share/file-manager/
 ship	.local/src/dwm/
 ship	.local/src/st/
 ship	.local/src/dmenu/
