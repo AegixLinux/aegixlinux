@@ -22,8 +22,12 @@ if [ -n "$1" ] && [ "${1#-}" = "$1" ]; then
     shift
 fi
 
-if [ -z "$VPN_HOST" ] && [ -r "$CONFIG" ]; then
+# The config also holds keepalive settings, so read it even when the host came
+# from the command line; a host given there still wins.
+if [ -r "$CONFIG" ]; then
+    ARG_HOST="$VPN_HOST"
     . "$CONFIG"
+    [ -n "$ARG_HOST" ] && VPN_HOST="$ARG_HOST"
 fi
 
 if [ -z "$VPN_HOST" ]; then
@@ -112,6 +116,47 @@ export QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --disable-software-rasterizer -
 export QT_SCALE_FACTOR=$QT_SCALE
 export GDK_SCALE=$GDK_SCALE
 
+# Session log: every line of openconnect output, timestamped, plus START/STOP
+# lines with how long the session lasted and the exit code. When the gateway
+# ends a session, openconnect prints the reason (for example "Idle Timeout" or
+# "Max time exceeded"), so this log says why a connection dropped.
+#   grep -E 'START|STOP|reason|terminated|keepalive' ~/.local/state/aegix/vpn.log
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/aegix/vpn.log"
+mkdir -p "${LOG%/*}"
+( umask 077; touch "$LOG" )
+START_TS=$(date +%s)
+
+vpnlog() {
+    echo "$(date '+%F %T') [vpn] $*" >> "$LOG"
+}
+
+KEEPALIVE_PID=""
+finish() {
+    local rc=$1 secs=$(( $(date +%s) - START_TS ))
+    [ -n "$KEEPALIVE_PID" ] && kill "$KEEPALIVE_PID" 2>/dev/null
+    vpnlog "STOP host=$VPN_HOST rc=$rc duration=$((secs / 3600))h$((secs % 3600 / 60))m"
+}
+trap 'finish 130; exit 130' INT TERM
+
+vpnlog "START host=$VPN_HOST pid=$$"
+
+# Keep the tunnel from idling out (see vpn-keepalive). Runs only when
+# VPN_KEEPALIVE_TARGETS is set in the config; VPN_KEEPALIVE=0 turns it off.
+if [ "$VPN_KEEPALIVE" != "0" ] && [ -n "$VPN_KEEPALIVE_TARGETS" ] \
+        && command -v vpn-keepalive &> /dev/null; then
+    pkill -u "$USER" -f "bin/vpn-keepalive" 2>/dev/null   # one at a time
+    vpn-keepalive > /dev/null 2>&1 &
+    KEEPALIVE_PID=$!
+fi
+
 # Run openconnect-sso as regular user (not root)
 # It will automatically invoke sudo for the openconnect part
-openconnect-sso --server "$VPN_HOST" "$@"
+export PYTHONUNBUFFERED=1
+openconnect-sso --server "$VPN_HOST" "$@" 2>&1 \
+    | while IFS= read -r line; do
+          printf '%s\n' "$line"
+          printf '%s %s\n' "$(date '+%F %T')" "$line" >> "$LOG"
+      done
+rc=${PIPESTATUS[0]}
+finish "$rc"
+exit "$rc"

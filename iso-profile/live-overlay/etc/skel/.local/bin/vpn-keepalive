@@ -1,0 +1,87 @@
+#!/bin/bash
+# Keep a split-tunnel VPN from hitting its idle timeout (Aegix Linux)
+#
+# Cisco AnyConnect style gateways drop a session after a stretch with no user
+# traffic through the tunnel. With split tunneling, pinging a public host (as
+# the old "ploop" script did) goes out the normal interface and never touches
+# the tunnel, so it does nothing. This script opens a TCP connection to a host
+# INSIDE the VPN every few seconds instead. TCP is used rather than ping
+# because corporate networks often drop ICMP.
+#
+# Usage:
+#   vpn-keepalive                     # targets from the config file
+#   vpn-keepalive host:port [...]     # targets on the command line
+#
+# Config: ${XDG_CONFIG_HOME:-$HOME/.config}/aegix/vpn.conf
+#   VPN_KEEPALIVE_TARGETS="db.internal.example.com:5432 10.1.2.3:443"
+#   VPN_KEEPALIVE_INTERVAL=60        # seconds between probes (default 60)
+#   VPN_KEEPALIVE_IFACE=tun0         # only probe while this interface exists
+#
+# Logs state changes (not every probe) to stdout and to
+#   ${XDG_STATE_HOME:-$HOME/.local/state}/aegix/vpn.log
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/aegix/vpn.conf"
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/aegix/vpn.log"
+
+[ -r "$CONFIG" ] && . "$CONFIG"
+
+if [ $# -gt 0 ]; then
+    VPN_KEEPALIVE_TARGETS="$*"
+fi
+INTERVAL="${VPN_KEEPALIVE_INTERVAL:-60}"
+IFACE="${VPN_KEEPALIVE_IFACE:-tun0}"
+
+if [ -z "$VPN_KEEPALIVE_TARGETS" ]; then
+    echo "${0##*/}: no targets. Add a host:port inside the VPN to $CONFIG:" >&2
+    echo "  VPN_KEEPALIVE_TARGETS=\"internal-host.example.com:443\"" >&2
+    exit 1
+fi
+
+mkdir -p "${LOG%/*}"
+( umask 077; touch "$LOG" )
+
+log() {
+    local line
+    line="$(date '+%F %T') [keepalive] $*"
+    echo "$line"
+    echo "$line" >> "$LOG"
+}
+
+# Succeeds if any target accepts a TCP connection within 5 seconds.
+probe() {
+    local t host port
+    for t in $VPN_KEEPALIVE_TARGETS; do
+        host="${t%:*}"
+        port="${t##*:}"
+        if timeout 5 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+state=""
+log "started: targets=[$VPN_KEEPALIVE_TARGETS] every ${INTERVAL}s while $IFACE is up"
+trap 'log "stopped"; exit 0' INT TERM
+
+while true; do
+    if ! ip link show "$IFACE" &>/dev/null; then
+        new="no-tunnel"
+    elif probe; then
+        new="ok"
+    else
+        new="unreachable"
+    fi
+
+    if [ "$new" != "$state" ]; then
+        case "$new" in
+            ok)          log "tunnel reachable" ;;
+            unreachable) log "targets unreachable through $IFACE (tunnel up but not passing traffic?)" ;;
+            no-tunnel)   log "$IFACE is down" ;;
+        esac
+        state="$new"
+    fi
+
+    sleep "$INTERVAL" &
+    wait $!
+done

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Action
+Name=Delete permanently
+Tooltip=Delete without moving to the trash (asks first)
+Icon=edit-delete
+Profiles=profile-zero;
+
+[X-Action-Profile profile-zero]
+Name=Default profile
+MimeTypes=all/all;
+Exec=fm-delete-permanently %F

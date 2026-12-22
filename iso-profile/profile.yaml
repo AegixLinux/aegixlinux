@@ -35,6 +35,7 @@ rootfs:
     - vim
     - nnn
     - pcmanfm
+    - gvfs
     - ueberzug
     - pipewire
     - wireplumber
