@@ -129,6 +129,66 @@ choose_keyboard() {
 }
 ### <<< keyboard helpers
 
+### >>> network helpers (tested by tools/tests/test-install-network.sh)
+is_online() {
+  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 \
+    || curl -fsS -m 6 http://ping.archlinux.org/nm-check.txt >/dev/null 2>&1
+}
+
+# The Wi-Fi picker ships beside install.sh on the Aegix ISO. It is absent when
+# install.sh was fetched on its own onto another live system.
+find_wifi_helper() {
+  local f
+  for f in "${AEGIX_WIFI_HELPER:-}" /root/aegix-wifi "$(dirname "${BASH_SOURCE[0]:-$0}")/aegix-wifi"; do
+    if [[ -n "$f" && -f "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+  done
+  return 1
+}
+
+# ensure_online: return once the internet is reachable. Offline, it opens the
+# Wi-Fi picker; it only stops the installer when the user says so.
+ensure_online() {
+  local helper rc
+  while ! is_online; do
+    helper="$(find_wifi_helper)" || helper=""
+    if [[ -z "$helper" ]] || ! tui_available; then
+      err "No internet connection detected. Plug in a cable or run nmtui, then run: sh install.sh"
+      exit 1
+    fi
+    rc=0
+    bash "$helper" --installer || rc=$?
+    case "$rc" in
+      0) ;;
+      10|11) tui_ask --msgbox -- "Plug in a network cable, then press Enter." 8 60 || true ;;
+      *)
+        if ! tui_ask --yesno -- "The installer needs the internet. Try again?" 8 60; then
+          err "No internet connection. To start again, type: sh install.sh"
+          exit 1
+        fi ;;
+    esac
+  done
+}
+
+# carry_wifi_profile TARGET_ROOT: copy the Wi-Fi network in use to the new
+# system, so its first boot is already online. Never fatal.
+carry_wifi_profile() {
+  local target="$1" dest line file
+  dest="$target/etc/NetworkManager/system-connections"
+  while IFS= read -r line; do
+    [[ "${line%%:*}" == "802-11-wireless" ]] || continue
+    file="${line#*:}"; file="${file//\\:/:}"
+    if [[ -r "$file" ]] && mkdir -p "$dest" && chmod 700 "$dest" \
+       && grep -v '^interface-name=' "$file" > "$dest/${file##*/}" \
+       && chmod 600 "$dest/${file##*/}"; then
+      chown root:root "$dest/${file##*/}" 2>/dev/null || true
+    else
+      warn "Could not copy the Wi-Fi settings; join Wi-Fi again after the first boot."
+    fi
+  done < <(nmcli -t -f TYPE,FILENAME con show --active 2>/dev/null || true)
+  return 0
+}
+### <<< network helpers
+
 ### -------------------------------
 ### sanity checks (live ISO env)
 ### -------------------------------
@@ -139,8 +199,8 @@ fi
 
 choose_keyboard
 
-# Check for internet
-ping -c 1 8.8.8.8 >/dev/null 2>&1 || error_exit "No internet connection detected"
+# Check for internet; offline, offer Wi-Fi
+ensure_online
 
 # Install required tools not in base ISO
 log "Installing required packages..."
@@ -383,6 +443,8 @@ PKGS_MISC=(openssh cryptsetup lvm2 brightnessctl htop networkmanager inetutils)
 PKGS_RUNIT=(runit elogind-runit networkmanager-runit openssh-runit openntpd openntpd-runit cronie cronie-runit lvm2-runit)
 
 basestrap /mnt "${PKGS_BASE[@]}" "${PKGS_FS[@]}" "${PKGS_MISC[@]}" "${PKGS_RUNIT[@]}"
+
+carry_wifi_profile /mnt
 
 ### -------------------------------
 ### fstab
