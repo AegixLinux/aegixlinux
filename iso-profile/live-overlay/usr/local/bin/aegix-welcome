@@ -6,7 +6,8 @@ RED='\033[1;31m'
 CYAN='\033[1;36m'
 RESET='\033[0m'
 
-clear
+# AEGIX_NO_CLEAR keeps what is on screen (an installer message, say).
+[ -n "${AEGIX_NO_CLEAR:-}" ] || clear
 
 printf "${CYAN}"
 cat << 'BANNER'
@@ -72,7 +73,7 @@ case "$state" in
         ;;
     disconnected)
         printf "${RED}NO CONNECTION${RESET}\n"
-        printf "\n  Plug in ethernet, or run ${BOLD}nmtui${RESET} for wifi.\n"
+        printf "\n  Plug in a cable, or type: ${BOLD}sh aegix-wifi${RESET}\n"
         ;;
     *)
         printf "${YELLOW}WAITING...${RESET}\n"
@@ -91,9 +92,10 @@ fi
 printf "\n"
 printf "  ${BOLD}-------------------------------------------${RESET}\n"
 printf "  ${CYAN}%-15s${RESET}│ %s\n" "sh install.sh" "Install Aegix Linux to disk"
-printf "  ${CYAN}%-15s${RESET}│ %s\n" "nmtui"         "Configure wifi"
+printf "  ${CYAN}%-15s${RESET}│ %s\n" "sh aegix-wifi" "Connect to Wi-Fi"
 printf "  ${CYAN}%-15s${RESET}│ %s\n" "lsblk"         "List disk devices"
 printf "  ${BOLD}-------------------------------------------${RESET}\n"
+printf "\n  To start the installer, type: ${BOLD}sh install.sh${RESET}\n"
 # Show which ISO this is, so a bug report can name an exact build.
 if [ -r /etc/aegix-release ]; then
     . /etc/aegix-release 2>/dev/null || true

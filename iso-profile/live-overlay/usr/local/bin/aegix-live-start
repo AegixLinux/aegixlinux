@@ -1,0 +1,44 @@
+#!/bin/bash
+# aegix-live-start: what the Aegix live USB shows on its first console.
+#
+# A Welcome box with two choices: Start runs the installer, Command line
+# leaves a shell. Either way the banner (aegix-welcome) is shown afterwards,
+# so the commands to type are always on screen.
+
+WELCOME="${AEGIX_WELCOME:-/usr/local/bin/aegix-welcome}"
+INSTALLER="${AEGIX_INSTALLER:-bash /root/install.sh}"
+KEYRING="${AEGIX_KEYRING:-/etc/pacman.d/gnupg/trustdb.gpg}"
+WAIT="${AEGIX_KEYRING_WAIT:-60}"
+
+if [ -n "${AEGIX_NO_WHIPTAIL:-}" ] || ! command -v whiptail >/dev/null 2>&1; then
+    exec "$WELCOME"
+fi
+
+# The installer needs the package keyring, which is still being set up for
+# the first moments after boot.
+waited=0
+while [ ! -f "$KEYRING" ] && [ "$waited" -lt "$WAIT" ]; do
+    whiptail --title "Aegix Linux" --infobox -- "Getting ready..." 7 40
+    sleep 1
+    waited=$((waited + 1))
+done
+
+body="$(printf '%s\n' \
+    'This will install Aegix Linux on this computer.' \
+    '' \
+    '  * It erases one whole disk. You choose which one.' \
+    '  * It needs the internet (Wi-Fi or a cable).' \
+    '  * It takes 20 to 60 minutes. Keep a laptop plugged in.' \
+    '' \
+    'Use the arrow keys and Enter.')"
+
+if whiptail --title "Welcome to Aegix Linux" --yes-button "Start" --no-button "Command line" \
+        --yesno -- "$body" 15 66; then
+    $INSTALLER
+    # The installer came back (it powers off when it succeeds): keep whatever
+    # it printed on screen and add the banner below it.
+    AEGIX_NO_CLEAR=1 "$WELCOME"
+else
+    "$WELCOME"
+fi
+exit 0
