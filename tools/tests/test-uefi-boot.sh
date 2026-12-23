@@ -12,12 +12,10 @@ mkdir -p "$T/bin"
 NEW=11111111-1111-1111-1111-111111111111; GONE=22222222-2222-2222-2222-222222222222; OTHER=33333333-3333-3333-3333-333333333333
 cat > "$T/bin/blkid" <<X
 #!/bin/sh
-echo $NEW
+case "\$*" in *PART_ENTRY_UUID*) echo $NEW ;; *) printf '$NEW\n$OTHER\n' ;; esac
 X
-cat > "$T/bin/lsblk" <<X
-#!/bin/sh
-printf '\n$NEW\n$OTHER\n'
-X
+# In the install chroot lsblk has no udev database and prints nothing.
+printf '#!/bin/sh\n' > "$T/bin/lsblk"
 cat > "$T/bin/grub-install" <<'X'
 #!/bin/sh
 echo "$*" >> "$T/grub.log"

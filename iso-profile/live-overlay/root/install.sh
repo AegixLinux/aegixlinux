@@ -322,9 +322,12 @@ log "Copying BARBS and backgrounds to new system..."
 # never boots. So the entry is managed here, and a copy of GRUB also goes to
 # the standard fallback path, which firmware tries when no entry works.
 install_uefi_boot() {
-  local disk="$1" label="$2" esp="$3" bootdir="$4" part uuid num rest guid
+  local disk="$1" label="$2" esp="$3" bootdir="$4" part uuid num rest guid attached
   part="${disk}1"; [[ "$disk" =~ (nvme|mmcblk) ]] && part="${disk}p1"
   uuid="$(blkid -p -s PART_ENTRY_UUID -o value "$part")"
+  # blkid reads the disks directly. lsblk would print nothing here: inside the
+  # install chroot there is no udev database for it to consult.
+  attached="$(blkid -c /dev/null -s PARTUUID -o value)"
 
   grub-install --target=x86_64-efi --efi-directory="$esp" --boot-directory="$bootdir" \
     --bootloader-id="$label" --recheck --no-nvram
@@ -335,7 +338,7 @@ install_uefi_boot() {
   # or at a partition no attached disk has. Another disk's Aegix is kept.
   while read -r num rest; do
     guid="$(sed -n 's/.*GPT,\([0-9a-fA-F-]\{36\}\).*/\1/p' <<< "$rest" | tr 'A-F' 'a-f')"
-    if [[ -z "$guid" || "$guid" == "$uuid" ]] || ! lsblk -rno PARTUUID | grep -qix "$guid"; then
+    if [[ -z "$guid" || "$guid" == "$uuid" ]] || ! grep -qix "$guid" <<< "$attached"; then
       efibootmgr -q -b "$num" -B || true
     fi
   done < <(efibootmgr -v 2>/dev/null | sed -n "s/^Boot\([0-9A-F]\{4\}\)\*\{0,1\} ${label}\t\(.*\)/\1 \2/p")
