@@ -47,6 +47,28 @@ log_message() {
     echo "[$(date "+%Y-%m-%d %H:%M:%S")] $1"
 }
 
+### >>> status helpers (tested by tools/tests/test-barbs-status.sh)
+# install.sh reads the result from /root/barbs-status to decide what its
+# closing screen says: "installed" only when the desktop can actually start.
+failed_packages=()
+
+# desktop_usable USER: X, the suckless programs and the user's X config exist.
+desktop_usable() {
+    local c
+    for c in Xorg startx dwm st dmenu dwmblocks; do
+        command -v "$c" >/dev/null 2>&1 || return 1
+    done
+    [ -f "${BARBS_HOME_BASE:-/home}/$1/.config/x11/xinitrc" ]
+}
+
+# write_status USER FILE
+write_status() {
+    local state=incomplete
+    if desktop_usable "$1"; then state=ok; fi
+    printf 'desktop=%s\nfailed=%s\n' "$state" "${#failed_packages[@]}" > "$2"
+}
+### <<< status helpers
+
 #==============================================================================
 # PACKAGE MANAGEMENT FUNCTIONS
 #==============================================================================
@@ -597,8 +619,10 @@ main() {
         { log_message "ERROR: sudoers drop-in invalid, removing" | tee -a "${ERROR_LOG}"
           rm -f /etc/sudoers.d/01-aegix-wheel; }
 
-    # Display completion message
-    finale
+    write_status "${user_name}" /root/barbs-status
+
+    # Display completion message (install.sh shows its own closing screen)
+    [ -n "${BARBS_USER:-}" ] || finale
 }
 
 # Execute main function

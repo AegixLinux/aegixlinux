@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Tests for the result barbs.sh reports to install.sh.
+# Usage: ./test-barbs-status.sh </dev/null   (exit 0 = all asserts pass)
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BARBS="$HERE/../../iso-profile/live-overlay/root/barbs.sh"
+. "$HERE/lib/fake-tui.sh"
+block="$(awk '/^### >>> status helpers/,/^### <<< status helpers/' "$BARBS")"
+ok "barbs.sh has the status helpers block" '[ -n "$block" ]'
+[ -n "$block" ] || { finish; exit 1; }
+
+# status FAILED_COUNT: run write_status for user "sam" with only $T/cmds on PATH
+status() {
+    PATH="$T/cmds" BARBS_HOME_BASE="$T/home" /bin/bash -c "
+        set -e
+        $block
+        failed_packages=(); for i in \$(seq 1 $1); do failed_packages+=(\"x\$i\"); done
+        write_status sam '$T/status'" < /dev/null > "$T/out" 2>&1
+    rc=$?
+}
+full() {
+    rm -rf "$T/cmds" "$T/home"; mkdir -p "$T/cmds" "$T/home/sam/.config/x11"
+    for c in Xorg startx dwm st dmenu dwmblocks; do printf '#!/bin/sh\n' > "$T/cmds/$c"; chmod +x "$T/cmds/$c"; done
+    ln -s "$(command -v seq)" "$T/cmds/seq"
+    touch "$T/home/sam/.config/x11/xinitrc"
+}
+is() { [ "$(tr '\n' ' ' < "$T/status")" = "$1 " ]; }
+
+full; status 0
+ok "everything present: desktop=ok failed=0"   '[ $rc = 0 ] && is "desktop=ok failed=0"'
+full; rm "$T/cmds/dwm"; status 0
+ok "dwm missing: incomplete"                    '[ $rc = 0 ] && is "desktop=incomplete failed=0"'
+full; rm "$T/cmds/Xorg"; status 0
+ok "X server missing: incomplete"               'is "desktop=incomplete failed=0"'
+full; rm "$T/home/sam/.config/x11/xinitrc"; status 0
+ok "user config missing: incomplete"            'is "desktop=incomplete failed=0"'
+full; status 3
+ok "three failed extras: still ok, failed=3"    'is "desktop=ok failed=3"'
+
+echo "wired into barbs.sh"
+ok "status is written at the end of main"       'grep -q "^    write_status \"\${user_name}\" /root/barbs-status" "$BARBS"'
+ok "closing dialog only when run on its own"    'grep -q "^    \[ -n \"\${BARBS_USER:-}\" \] || finale" "$BARBS" && ! grep -q "^    finale\$" "$BARBS"'
+ok "barbs.sh still parses"                      'bash -n "$BARBS"'
+finish
