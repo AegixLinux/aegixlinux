@@ -6,12 +6,15 @@
 # it via "xrandr --dpi" and "Xft.dpi" (xrdb -merge). Runs from xprofile
 # at every X login, so a fresh install scales correctly on HiDPI panels.
 #
+# Displays 1920 pixels wide or less are never scaled: a 1080p laptop
+# panel measures 140 to 170 DPI, but scaled to 150% it has too little
+# room (the dropdown terminal no longer fits on screen).
+#
 # Scaling on Aegix is done via Xft.dpi only. Do not combine it with
 # GDK_SCALE=2: GTK multiplies both and you get 4x scaling.
 #
-# Suckless caveat: dwm and dmenu fonts use "size=", which follows
-# Xft.dpi automatically. st uses "pixelsize=", which does NOT: for a
-# HiDPI machine, bump pixelsize in st's config.h and rebuild.
+# dwm, dmenu and st fonts use "size=" (st takes "*.font" from
+# xresources), so they all follow Xft.dpi automatically.
 #
 # A manual override (aegix-dpi --set N) is stored in
 # ~/.config/aegix/dpi and wins over autodetection on later logins.
@@ -33,13 +36,13 @@ Usage:
 How it works:
   Reads the primary output's resolution and physical size from xrandr,
   computes true DPI, and snaps it to 96, 120, 144, or 192. Displays
-  that report no physical size (common in VMs) fall back to 96.
+  that report no physical size (common in VMs) fall back to 96, and
+  so do displays 1920 pixels wide or less (a 1080p laptop panel).
   Applies via "xrandr --dpi N" and "Xft.dpi: N" (xrdb -merge).
 
 Notes:
   Aegix scales via Xft.dpi only; do not also set GDK_SCALE.
-  dwm/dmenu fonts ("size=") follow Xft.dpi; st ("pixelsize=") does
-  not, so bump st's config.h and rebuild on HiDPI machines.
+  dwm, dmenu and st fonts follow Xft.dpi.
 EOF
 }
 
@@ -50,11 +53,16 @@ primary_line() {
 	printf '%s\n' "$out"
 }
 
+# Width in pixels of the primary output; empty if it cannot be known.
+detect_width() {
+	primary_line | grep -oE '[0-9]+x[0-9]+\+[0-9]+\+[0-9]+' | head -n 1 | cut -d x -f 1
+}
+
 # Compute the true DPI of the primary output; 0 if it cannot be known.
 detect_dpi() {
 	line=$(primary_line)
 	[ -n "$line" ] || { echo 0; return; }
-	res_w=$(printf '%s\n' "$line" | grep -oE '[0-9]+x[0-9]+\+[0-9]+\+[0-9]+' | head -n 1 | cut -d x -f 1)
+	res_w=$(detect_width)
 	mm_w=$(printf '%s\n' "$line" | grep -oE '[0-9]+mm x [0-9]+mm' | head -n 1 | cut -d m -f 1)
 	case "$res_w$mm_w" in *[!0-9]*|'') echo 0; return ;; esac
 	[ "$mm_w" -gt 0 ] 2>/dev/null || { echo 0; return; }
@@ -62,10 +70,14 @@ detect_dpi() {
 }
 
 # Snap a raw DPI to a bucket dwm/st/dmenu render well at.
+# snap_dpi RAW [WIDTH_PX]
 snap_dpi() {
 	raw=$1
+	width=${2:-0}
 	if [ "$raw" -le 0 ]; then
 		echo 96		# unknown physical size (VM, bogus EDID): no scaling
+	elif [ "$width" -gt 0 ] && [ "$width" -le 1920 ]; then
+		echo 96		# 1080p or smaller: not enough pixels to scale
 	elif [ "$raw" -lt 108 ]; then
 		echo 96
 	elif [ "$raw" -lt 132 ]; then
@@ -103,7 +115,7 @@ case "${1:-}" in
 -i|--info)
 	require_display
 	raw=$(detect_dpi)
-	snapped=$(snap_dpi "$raw")
+	snapped=$(snap_dpi "$raw" "$(detect_width)")
 	echo "Detected DPI:  $raw (raw)"
 	echo "Snapped DPI:   $snapped"
 	if o=$(read_override); then
@@ -129,7 +141,7 @@ case "${1:-}" in
 -c|--clear)
 	require_display
 	rm -f "$OVERRIDE_FILE"
-	dpi=$(snap_dpi "$(detect_dpi)")
+	dpi=$(snap_dpi "$(detect_dpi)" "$(detect_width)")
 	apply_dpi "$dpi"
 	echo "Override cleared; autodetected DPI $dpi applied"
 	;;
@@ -138,7 +150,7 @@ case "${1:-}" in
 	if dpi=$(read_override); then
 		:
 	else
-		dpi=$(snap_dpi "$(detect_dpi)")
+		dpi=$(snap_dpi "$(detect_dpi)" "$(detect_width)")
 	fi
 	apply_dpi "$dpi"
 	;;
