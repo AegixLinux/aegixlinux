@@ -530,11 +530,11 @@ main() {
 
     # If called from install.sh, use pre-set user credentials
     if [ -n "${BARBS_USER:-}" ] && [ -n "${BARBS_PASS:-}" ]; then
-        log_message "Running from install.sh — using pre-configured user: ${BARBS_USER}"
+        log_message "Running from install.sh, using pre-configured user: ${BARBS_USER}"
         user_name="${BARBS_USER}"
         pass1="${BARBS_PASS}"
     else
-        # Standalone mode — prompt for user info
+        # Standalone mode: prompt for user info
         welcome_message || error "User exited."
         get_user_and_pw || error "User exited."
         user_check || error "User exited."

@@ -13,6 +13,7 @@ DEST=vultr:/var/www/aegixlinux.org
 
 rsync -v "$PAYLOAD/install.sh"         "$DEST"
 rsync -v "$PAYLOAD/barbs.sh"           "$DEST"
+rsync -v "$PAYLOAD/aegix-wifi"         "$DEST"
 rsync -v "$PAYLOAD/aegix-programs.csv" "$DEST"
 rsync -v ascii-aegix                   "$DEST"
 rsync -v README.md                     "$DEST"

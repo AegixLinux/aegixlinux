@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aegix/Artix installer — unified UEFI + legacy BIOS
+# Aegix/Artix installer: unified UEFI + legacy BIOS
 # - Auto-detects boot mode (UEFI vs BIOS)
 # - GPT + ESP for UEFI, msdos + boot for BIOS
 # - Optional LUKS on root

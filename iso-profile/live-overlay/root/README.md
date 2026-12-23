@@ -1,19 +1,27 @@
 # Install Aegix Linux
 
+The live USB opens a Welcome box. Press Enter on Start. If you chose Command
+line, or the box is gone, start the installer by typing:
+
     sh install.sh
 
-That is the whole thing. The installer asks for a target disk, a hostname and
-user, a LUKS passphrase (encryption is mandatory on Aegix), and then does the
-rest unattended.
+What happens next:
+
+1. Pick your keyboard layout and test a few keys.
+2. With no network cable, pick your Wi-Fi network from a list and type its
+   password. The new system will remember it.
+3. Answer the questions: the disk to install to, a computer name, a user
+   name and passwords, and a disk password (encryption is mandatory on Aegix).
+4. Wait. The rest is unattended.
 
 ## Before you start
 
     lsblk                # list disks; find your target, e.g. /dev/nvme0n1
-    nmtui                # connect to wifi if you are not on ethernet
-    ping -c1 8.8.8.8     # confirm the network is really up
+    sh aegix-wifi        # join Wi-Fi by hand, any time
 
-The installer needs a working network connection: it fetches the base system
-and the desktop packages while it runs.
+The installer needs the internet: it fetches the base system and the desktop
+packages while it runs. A company network that asks for a username needs
+`nmtui` instead of the list.
 
 ## What you get
 
@@ -23,10 +31,8 @@ install. Expect 20 to 60 minutes depending on your connection.
 
 ## When it finishes
 
-    poweroff
-
-Wait for the machine to power off completely, *then* remove the installation
-media, then boot from your drive.
+The last screen says "Aegix Linux is installed!". Press Enter and the computer
+turns off. When it is fully off, unplug the USB stick, then turn it back on.
 
 ## If something goes wrong
 
