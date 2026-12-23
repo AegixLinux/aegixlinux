@@ -312,6 +312,44 @@ log "Copying BARBS and backgrounds to new system..."
 [[ -f "$WORK_DIR/aegix-bg.jpg" ]] && cp "$WORK_DIR/aegix-bg.jpg" /mnt/root/aegix-bg.jpg || warn "Failed to copy desktop background"
 [[ -f "$WORK_DIR/mt-aso-penguin.png" ]] && cp "$WORK_DIR/mt-aso-penguin.png" /mnt/root/ || warn "Failed to copy GRUB background"
 
+### >>> uefi boot helper (tested by tools/tests/test-uefi-boot.sh)
+# install_uefi_boot DISK LABEL ESP_DIR BOOT_DIR: install GRUB on partition 1 of
+# DISK and make sure the firmware can find it.
+#
+# grub-install (2.16) only looks at the NAME of existing firmware boot entries:
+# if one called LABEL exists it leaves it alone, even when it points at a disk
+# layout that is gone. Reinstalling on the same machine then "succeeds" and
+# never boots. So the entry is managed here, and a copy of GRUB also goes to
+# the standard fallback path, which firmware tries when no entry works.
+install_uefi_boot() {
+  local disk="$1" label="$2" esp="$3" bootdir="$4" part uuid num rest guid
+  part="${disk}1"; [[ "$disk" =~ (nvme|mmcblk) ]] && part="${disk}p1"
+  uuid="$(blkid -p -s PART_ENTRY_UUID -o value "$part")"
+
+  grub-install --target=x86_64-efi --efi-directory="$esp" --boot-directory="$bootdir" \
+    --bootloader-id="$label" --recheck --no-nvram
+  mkdir -p "$esp/EFI/BOOT"
+  cp "$esp/EFI/$label/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
+
+  # Drop entries with our name that point at this disk (about to be recreated)
+  # or at a partition no attached disk has. Another disk's Aegix is kept.
+  while read -r num rest; do
+    guid="$(sed -n 's/.*GPT,\([0-9a-fA-F-]\{36\}\).*/\1/p' <<< "$rest" | tr 'A-F' 'a-f')"
+    if [[ -z "$guid" || "$guid" == "$uuid" ]] || ! lsblk -rno PARTUUID | grep -qix "$guid"; then
+      efibootmgr -q -b "$num" -B || true
+    fi
+  done < <(efibootmgr -v 2>/dev/null | sed -n "s/^Boot\([0-9A-F]\{4\}\)\*\{0,1\} ${label}\t\(.*\)/\1 \2/p")
+
+  efibootmgr -q -c -d "$disk" -p 1 -L "$label" -l "\\EFI\\${label}\\grubx64.efi" || true
+
+  if efibootmgr -v 2>/dev/null | grep -i "GPT,$uuid" | grep -qi "$label"; then
+    echo "Boot entry '$label' points at this disk."
+  else
+    echo "WARNING: the firmware did not accept a boot entry. Aegix should still start from the fallback path." >&2
+  fi
+}
+### <<< uefi boot helper
+
 ### -------------------------------
 ### chroot configuration
 ### -------------------------------
@@ -325,6 +363,7 @@ log "Entering chroot for system config..."
 artix-chroot /mnt /bin/bash -euo pipefail << CHROOT_EOF
 set -euo pipefail
 log() { printf "\n\033[1;32m[chroot] %s\033[0m\n" "\$*"; }
+$(declare -f install_uefi_boot)
 
 # shell variables passed through env from outer script
 : "\${HOSTNAME:?}" "\${NEWUSER:?}" "\${USERPASS:?}" "\${ROOTPASS:?}" "\${HOST_TZ:?}" "\${LOCALE:?}" "\${KEYMAP:?}" "\${FS_TYPE:?}" "\${USE_LUKS:?}" "\${ROOT_MAPPER_NAME:?}" "\${ROOT_UUID:?}" "\${ESP_UUID:?}" "\${BOOTLABEL:?}" "\${BOOT_MODE:?}"
@@ -416,9 +455,12 @@ else
   echo 'GRUB_DISABLE_SUBMENU=y' >> /etc/default/grub
 fi
 
+# Keep firmware tools (Setup, Boot Menu, Diagnostics...) out of our boot menu.
+echo 'GRUB_DISABLE_BOOTNEXT=true' >> /etc/default/grub
+
 # Install GRUB based on boot mode
 if [[ "\${BOOT_MODE}" == "uefi" ]]; then
-  grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=\${BOOTLABEL} --recheck
+  install_uefi_boot "\${selected_device}" "\${BOOTLABEL}" /boot /boot
 else
   grub-install --target=i386-pc "\${selected_device}"
 fi

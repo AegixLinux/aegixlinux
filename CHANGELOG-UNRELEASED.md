@@ -14,6 +14,7 @@ The contract:
   story of the ISO.
 -->
 
+- **Reinstalling now boots**: installing Aegix on a UEFI machine that already had Aegix left the firmware pointing at the old disk layout, so the new system never started. The installer now writes a correct boot entry every time and adds a standard fallback bootloader. The GRUB menu no longer lists firmware tools.
 - Password menu (`passmenu-secure`) works on X11: it now opens in dmenu, and `--type` types with xdotool. It previously looked only for Wayland menus and could not start. The copied password now really is cleared from the clipboard after 45 seconds.
 - `vpn`: keeps a session log that says why a connection dropped, and can stop idle timeouts with the new `vpn-keepalive` (set `VPN_KEEPALIVE_TARGETS` in the config).
 - File manager: the trash now works in pcmanfm, removable drives mount from the sidebar, and right-click has a "Delete permanently" action that asks first.
