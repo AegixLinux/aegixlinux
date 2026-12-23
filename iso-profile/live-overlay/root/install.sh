@@ -18,6 +18,117 @@ err() { printf "\n\033[1;31m[✗] %s\033[0m\n" "$*"; }
 error_exit() { err "$*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || error_exit "missing dependency: $1"; }
 
+### >>> keyboard helpers (tested by tools/tests/test-install-keyboard.sh)
+# The keyboard is chosen first: every password typed after this, and the disk
+# password prompt at every boot, depends on it.
+
+# True when full-screen dialogs can be used. When install.sh is fetched on its
+# own onto another live system, whiptail may be missing: every dialog has a
+# typed fallback.
+tui_available() {
+  command -v whiptail >/dev/null 2>&1 && { [ -t 0 ] || [ "${AEGIX_TUI_FORCE:-0}" = 1 ]; }
+}
+# whiptail draws on stdout and answers on stderr; swap them for $(...).
+tui_ask() { whiptail --title "Aegix Linux" "$@" 3>&1 1>&2 2>&3; }
+
+# console keymap | X11 layout | X11 variant | label
+KEYMAP_CHOICES=(
+  "us|us||English (US)"
+  "uk|gb||English (UK)"
+  "de-latin1|de||German"
+  "fr|fr||French"
+  "es|es||Spanish"
+  "it|it||Italian"
+  "pt-latin1|pt||Portuguese"
+  "br-abnt2|br||Portuguese (Brazil)"
+  "sv-latin1|se||Swedish"
+  "no-latin1|no||Norwegian"
+  "dk-latin1|dk||Danish"
+  "fi|fi||Finnish"
+  "nl|nl||Dutch"
+  "pl2|pl||Polish"
+  "ru|ru||Russian"
+  "dvorak|us|dvorak|English (Dvorak)"
+  "colemak|us|colemak|English (Colemak)"
+)
+KEYMAPS_DIR="${AEGIX_KEYMAPS_DIR:-/usr/share/kbd/keymaps}"
+XKB_BASE_LST="${AEGIX_XKB_LST:-/usr/share/X11/xkb/rules/base.lst}"
+
+# keymap_to_xkb NAME: print "layout variant" for the X11 desktop.
+keymap_to_xkb() {
+  local name="$1" entry rest prefix
+  for entry in "${KEYMAP_CHOICES[@]}"; do
+    if [[ "${entry%%|*}" == "$name" ]]; then
+      rest="${entry#*|}"
+      printf '%s %s\n' "${rest%%|*}" "$(cut -d'|' -f2 <<< "$rest")"
+      return 0
+    fi
+  done
+  # Other console keymaps: "cz-lat2" is layout "cz" when X11 knows one.
+  prefix="${name%%[-0-9]*}"
+  if [[ -n "$prefix" ]] && awk -v p="$prefix" '/^! layout/{f=1;next} /^!/{f=0} f&&$1==p{ok=1} END{exit !ok}' "$XKB_BASE_LST" 2>/dev/null; then
+    printf '%s \n' "$prefix"
+  else
+    printf 'us \n'
+  fi
+}
+
+# xorg_keyboard_conf LAYOUT VARIANT: print the X11 keyboard config file.
+xorg_keyboard_conf() {
+  echo 'Section "InputClass"'
+  echo '    Identifier "system-keyboard"'
+  echo '    MatchIsKeyboard "on"'
+  echo "    Option \"XkbLayout\" \"$1\""
+  if [ -n "${2:-}" ]; then echo "    Option \"XkbVariant\" \"$2\""; fi
+  echo 'EndSection'
+}
+
+# choose_keyboard: sets KEYMAP, XKB_LAYOUT, XKB_VARIANT and loads the keymap.
+choose_keyboard() {
+  local default="${KEYMAP_DEFAULT:-us}" rows entry choice rc cancels=0 all name
+  if ! tui_available; then
+    read -rp "Keymap [$default]: " KEYMAP || { printf '\nNo input, aborting.\n' >&2; exit 1; }
+    KEYMAP="${KEYMAP:-$default}"
+  else
+    while :; do
+      rows=()
+      for entry in "${KEYMAP_CHOICES[@]}"; do rows+=("${entry%%|*}" "${entry##*|}"); done
+      rows+=("more" "More...")
+      rc=0
+      choice="$(tui_ask --notags --default-item "$default" --ok-button "Choose" --nocancel \
+        --menu -- "Choose your keyboard layout" 22 60 14 "${rows[@]}")" || rc=$?
+      if [[ "$rc" != 0 || -z "$choice" ]]; then
+        cancels=$((cancels + 1))
+        if (( cancels >= 3 )); then
+          printf '\nNo keyboard was chosen, so the installer stopped.\nTo start again, type: sh install.sh\n' >&2
+          exit 1
+        fi
+        continue
+      fi
+      cancels=0
+      if [[ "$choice" == "more" ]]; then
+        rows=()
+        all="$(find "$KEYMAPS_DIR" -name '*.map.gz' 2>/dev/null | sed 's|.*/||; s|\.map\.gz$||' | sort -u)"
+        for name in $all; do rows+=("$name" "$name"); done
+        rc=0
+        choice="$(tui_ask --notags --ok-button "Choose" --cancel-button "Back" \
+          --menu -- "All keyboard layouts" 22 60 14 "${rows[@]}")" || rc=$?
+        [[ "$rc" == 0 && -n "$choice" ]] || continue
+      fi
+      loadkeys "$choice" >/dev/null 2>&1 || true
+      tui_ask --inputbox -- "Type a few keys to check them. Press Enter when done." 10 60 >/dev/null || true
+      if tui_ask --yesno -- "Did the keys look right?" 8 50; then
+        KEYMAP="$choice"
+        break
+      fi
+      default="$choice"
+    done
+  fi
+  IFS=' ' read -r XKB_LAYOUT XKB_VARIANT <<< "$(keymap_to_xkb "$KEYMAP")" || true
+  XKB_LAYOUT="${XKB_LAYOUT:-us}"; XKB_VARIANT="${XKB_VARIANT:-}"
+}
+### <<< keyboard helpers
+
 ### -------------------------------
 ### sanity checks (live ISO env)
 ### -------------------------------
@@ -25,6 +136,8 @@ need() { command -v "$1" >/dev/null 2>&1 || error_exit "missing dependency: $1";
 if [[ $EUID -ne 0 ]]; then
   error_exit "This script must be run as root"
 fi
+
+choose_keyboard
 
 # Check for internet
 ping -c 1 8.8.8.8 >/dev/null 2>&1 || error_exit "No internet connection detected"
@@ -152,7 +265,6 @@ prompt_password USERPASS "Password for $NEWUSER"
 prompt_password ROOTPASS "Password for root"
 read -rp "Timezone [$HOST_TZ_DEFAULT]: " HOST_TZ; HOST_TZ=${HOST_TZ:-$HOST_TZ_DEFAULT}
 read -rp "Locale to enable [$LOCALE_DEFAULT]: " LOCALE; LOCALE=${LOCALE:-$LOCALE_DEFAULT}
-read -rp "Keymap [$KEYMAP_DEFAULT]: " KEYMAP; KEYMAP=${KEYMAP:-$KEYMAP_DEFAULT}
 
 # LUKS is mandatory on Aegix. Full-disk encryption is part of the distro's
 # identity, not an option. (If you don't want LUKS, don't install Aegix.)
@@ -358,7 +470,7 @@ install_uefi_boot() {
 ### -------------------------------
 
 # Export all variables needed in chroot
-export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP
+export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP XKB_LAYOUT XKB_VARIANT
 export FS_TYPE USE_LUKS ROOT_MAPPER_NAME ROOT_UUID ESP_UUID BOOTLABEL selected_device BOOT_MODE
 export BARBS_USER="$NEWUSER" BARBS_PASS="$USERPASS"
 
@@ -367,12 +479,15 @@ artix-chroot /mnt /bin/bash -euo pipefail << CHROOT_EOF
 set -euo pipefail
 log() { printf "\n\033[1;32m[chroot] %s\033[0m\n" "\$*"; }
 $(declare -f install_uefi_boot)
+$(declare -f xorg_keyboard_conf)
 
 # shell variables passed through env from outer script
 : "\${HOSTNAME:?}" "\${NEWUSER:?}" "\${USERPASS:?}" "\${ROOTPASS:?}" "\${HOST_TZ:?}" "\${LOCALE:?}" "\${KEYMAP:?}" "\${FS_TYPE:?}" "\${USE_LUKS:?}" "\${ROOT_MAPPER_NAME:?}" "\${ROOT_UUID:?}" "\${ESP_UUID:?}" "\${BOOTLABEL:?}" "\${BOOT_MODE:?}"
 
 log "Locale, time, hostname..."
 echo "KEYMAP=\${KEYMAP}" > /etc/vconsole.conf
+mkdir -p /etc/X11/xorg.conf.d
+xorg_keyboard_conf "\${XKB_LAYOUT:-us}" "\${XKB_VARIANT:-}" > /etc/X11/xorg.conf.d/00-keyboard.conf
 sed -i "s/^#\(\${LOCALE//\//\/}\)/\1/" /etc/locale.gen || true
 echo "\${LOCALE} UTF-8" >> /etc/locale.gen
 locale-gen
