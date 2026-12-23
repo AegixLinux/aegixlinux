@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# aegix-wifi: join a Wi-Fi network from the Aegix live USB.
+#
+# Pick a network from a list, type its password, done. Used by install.sh
+# when there is no internet, and runnable by hand:  sh aegix-wifi
+#
+#   aegix-wifi               pick a network; then offers to start the installer
+#   aegix-wifi --installer   same, without that offer (install.sh calls this)
+#
+# Exit: 0 online, 10 skipped (will use a cable), 11 no Wi-Fi adapter, 1 other.
+#
+# The password is written to a root-only NetworkManager file, never passed on
+# a command line. install.sh later copies that file to the new system, so the
+# first boot is already online.
+#
+# AEGIX_WIFI_PROBE_URLS  plain-http URLs for the online check (space-separated)
+# AEGIX_WIFI_DEMO=1      canned networks, password "demo1234", changes nothing
+
+set -uo pipefail
+
+INSTALLER_MODE=0
+[ "${1:-}" = "--installer" ] && INSTALLER_MODE=1
+DEMO="${AEGIX_WIFI_DEMO:-0}"
+NM_DIR="${AEGIX_NM_DIR:-/etc/NetworkManager/system-connections}"
+KEYFILE="$NM_DIR/aegix-install-wifi.nmconnection"
+INSTALLER="${AEGIX_INSTALLER:-bash /root/install.sh}"
+PROBE_URLS="${AEGIX_WIFI_PROBE_URLS:-http://ping.archlinux.org/nm-check.txt http://detectportal.firefox.com/success.txt http://connectivitycheck.gstatic.com/generate_204}"
+TITLE="Aegix Linux"
+
+# ---- dialogs --------------------------------------------------------------
+# whiptail draws on stdout and answers on stderr; swap them so $(...) gets
+# the answer. The "--" keeps text that starts with a dash from being read as
+# an option.
+ask() { whiptail --title "$TITLE" "$@" 3>&1 1>&2 2>&3; }
+msg() { whiptail --title "$TITLE" --msgbox -- "$1" 12 70; }
+info() { whiptail --title "$TITLE" --infobox -- "$1" 7 60; }
+
+# ---- online check ---------------------------------------------------------
+# Copied from portal_probe in etc/skel/.local/bin/wifimenu (which must stay a
+# standalone script). A login-page network answers plain HTTP with its own
+# page, so ask for a URL whose honest answer is known.
+# Prints: online | portal | offline
+probe() {
+    local url out meta body code
+    [ "$DEMO" = 1 ] && { echo online; return; }
+    for url in $PROBE_URLS; do
+        out=$(curl -sS -m 6 -o - -w '\n%{http_code} %{redirect_url}' "$url" 2>/dev/null) || continue
+        meta="${out##*$'\n'}"; body="${out%$'\n'*}"; code="${meta%% *}"
+        case "$code" in
+            204) echo online; return ;;
+            200) case "$body" in success*|"NetworkManager is online"*) echo online; return ;; esac ;;
+            000) continue ;;
+        esac
+        echo portal; return
+    done
+    echo offline
+}
+
+# ---- NetworkManager -------------------------------------------------------
+unescape() { sed 's/\\:/:/g; s/\\\\/\\/g'; }     # nmcli -t escapes ":" and "\"
+
+has_wifi() {
+    [ "$DEMO" = 1 ] && return 0
+    nmcli -t -f DEVICE,TYPE dev 2>/dev/null | grep -q ':wifi$'
+}
+
+# scan: fills NAMES[], SIGNALS[], SECS[]: one entry per name, strongest first
+scan() {
+    local line signal rest sec name
+    NAMES=(); SIGNALS=(); SECS=()
+    declare -A seen=()
+    while IFS= read -r line; do
+        signal="${line%%:*}"; rest="${line#*:}"
+        sec="${rest%%:*}"; name="$(printf '%s' "${rest#*:}" | unescape)"
+        [ -n "$name" ] || continue
+        [ -n "${seen[$name]:-}" ] && continue
+        seen[$name]=1
+        NAMES+=("$name"); SIGNALS+=("$signal"); SECS+=("$sec")
+    done < <(scan_lines | sort -t: -k1,1 -rn)
+}
+scan_lines() {
+    if [ "$DEMO" = 1 ]; then
+        printf '%s\n' '82:WPA2:Home Network' '57::Coffee Shop' '31:WPA2:Neighbor'
+    else
+        nmcli -t -f SIGNAL,SECURITY,SSID dev wifi list 2>/dev/null
+    fi
+}
+
+strength() {
+    if [ "$1" -ge 67 ]; then echo strong; elif [ "$1" -ge 34 ]; then echo medium; else echo weak; fi
+}
+
+# write_keyfile NAME SECURITY PASSWORD HIDDEN(0|1)
+write_keyfile() {
+    local name="$1" sec="$2" pw="$3" hidden="$4" bytes id psk mgmt lead
+    bytes="$(printf '%s' "$name" | od -An -v -tu1 | tr -s ' \n' ';;')"
+    bytes="${bytes#;}"
+    id="$(printf '%s' "$name" | tr -c '[:alnum:] ._-' '_' | sed 's/^ *//; s/ *$//')"
+    [ -n "$id" ] || id="wifi"
+    mkdir -p "$NM_DIR"
+    (
+        umask 077
+        {
+            printf '[connection]\nid=%s\ntype=wifi\n\n' "$id"
+            printf '[wifi]\nmode=infrastructure\nssid=%s\n' "$bytes"
+            [ "$hidden" = 1 ] && printf 'hidden=true\n'
+            if [ -n "$pw" ]; then
+                mgmt=wpa-psk
+                case "$sec" in *WPA3*) case "$sec" in *WPA2*|*WPA1*) ;; *) mgmt=sae ;; esac ;; esac
+                # Keyfile strings: a backslash is doubled, a leading space is \s
+                psk="${pw//\\/\\\\}"
+                lead="${psk%%[! ]*}"
+                psk="${lead// /\\s}${psk#"$lead"}"
+                printf '\n[wifi-security]\nkey-mgmt=%s\npsk=%s\n' "$mgmt" "$psk"
+            fi
+            printf '\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
+        } > "$KEYFILE"
+    )
+    chmod 600 "$KEYFILE"
+}
+
+forget() { [ "$DEMO" = 1 ] && return; nmcli con delete filename "$KEYFILE" >/dev/null 2>&1; rm -f "$KEYFILE"; }
+
+active_is() {
+    nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | grep '^yes:' | cut -d: -f2- | unescape | grep -Fxq -- "$1"
+}
+
+# join NAME SECURITY PASSWORD HIDDEN: returns 0 joined, 1 not
+join() {
+    if [ "$DEMO" = 1 ]; then
+        [ -z "$3" ] || [ "$3" = demo1234 ]
+        return
+    fi
+    write_keyfile "$@"
+    nmcli con load "$KEYFILE" >/dev/null 2>&1
+    nmcli -w 25 con up filename "$KEYFILE" >/dev/null 2>&1
+    active_is "$1"
+}
+
+# ask_password NAME: prints the password; returns 1 when the user backs out
+ask_password() {
+    local name="$1" pw rc note=""
+    while :; do
+        pw="$(ask --ok-button "Connect" --cancel-button "Show password" \
+            --passwordbox -- "${note}Password for $name" 10 70)"; rc=$?
+        if [ "$rc" = 1 ]; then
+            pw="$(ask --ok-button "Connect" --cancel-button "Back" \
+                --inputbox -- "${note}Password for $name" 10 70 "$pw")"; rc=$?
+        fi
+        [ "$rc" = 0 ] || return 1
+        if [ "${#pw}" -lt 8 ] || [ "${#pw}" -gt 63 ]; then
+            note="Wi-Fi passwords are 8 to 63 characters. Try again."$'\n\n'
+            msg "Wi-Fi passwords are 8 to 63 characters. Try again."
+            continue
+        fi
+        printf '%s' "$pw"
+        return 0
+    done
+}
+
+# connect NAME SECURITY HIDDEN: returns 0 when online
+connect() {
+    local name="$1" sec="$2" hidden="$3" pw="" verdict
+    case "$sec" in *802.1X*)
+        msg "$name is a company network that needs a username. Run nmtui to set it up, or use another network."
+        return 1 ;;
+    esac
+    while :; do
+        if [ -n "$sec" ]; then
+            pw="$(ask_password "$name")" || return 1
+        fi
+        info "Connecting to $name..."
+        if join "$name" "$sec" "$pw" "$hidden"; then
+            break
+        fi
+        forget
+        if [ -n "$sec" ]; then
+            msg "That password did not work. Try again."
+        else
+            msg "Could not connect to $name. Pick another network, or plug in a cable."
+            return 1
+        fi
+    done
+    verdict="$(probe)"
+    if [ "$verdict" != online ]; then
+        sleep "${AEGIX_WIFI_SETTLE:-3}"
+        verdict="$(probe)"
+    fi
+    case "$verdict" in
+        online) return 0 ;;
+        portal) forget
+            msg "$name needs you to sign in on a web page, which this installer cannot open. Use a phone hotspot or a cable instead." ;;
+        *) forget
+            msg "Connected to $name, but the internet is not reachable. Pick another network, or plug in a cable." ;;
+    esac
+    return 1
+}
+
+hidden_network() {
+    local name sec=""
+    name="$(ask --inputbox -- "Name of the hidden network" 10 70)" || return 1
+    [ -n "$name" ] || return 1
+    ask --yesno -- "Does $name need a password?" 8 60 && sec="WPA2"
+    connect "$name" "$sec" 1
+}
+
+online_exit() {
+    if [ "$INSTALLER_MODE" = 0 ]; then
+        if ask --yesno -- "You're online. Install Aegix now?" 8 50; then
+            exec $INSTALLER
+        fi
+    fi
+    exit 0
+}
+
+# ---- main -----------------------------------------------------------------
+command -v whiptail >/dev/null 2>&1 || { echo "aegix-wifi: whiptail is missing. Run nmtui instead." >&2; exit 1; }
+
+if ! has_wifi; then
+    msg "No Wi-Fi adapter was found. Plug in a network cable."
+    exit 11
+fi
+if [ "$DEMO" != 1 ] && [ "$(nmcli radio wifi 2>/dev/null)" != enabled ]; then
+    nmcli radio wifi on >/dev/null 2>&1
+    info "Turning Wi-Fi on..."
+    sleep "${AEGIX_WIFI_SETTLE:-3}"
+    nmcli dev wifi rescan >/dev/null 2>&1
+fi
+
+while :; do
+    scan
+    rows=()
+    for i in "${!NAMES[@]}"; do
+        shown="$(printf '%s' "${NAMES[$i]}" | tr -c '[:print:]' '?' | cut -c1-32)"
+        lock=password; [ -n "${SECS[$i]}" ] || lock=open
+        rows+=("$((i + 1))" "$(printf '%-32s  %-6s  %s' "$shown" "$(strength "${SIGNALS[$i]}")" "$lock")")
+    done
+    rows+=(rescan "Rescan" hidden "Hidden network" skip "Skip (I will plug in a cable)")
+
+    choice="$(ask --notags --ok-button "Choose" --cancel-button "Back" \
+        --menu -- "Choose your Wi-Fi network" 20 76 12 "${rows[@]}")" || {
+        echo "Wi-Fi setup was left without connecting. To try again, type: sh aegix-wifi"
+        exit 1
+    }
+    case "$choice" in
+        skip) exit 10 ;;
+        rescan)
+            [ "$DEMO" = 1 ] || nmcli dev wifi rescan >/dev/null 2>&1
+            info "Looking for networks..."
+            sleep "${AEGIX_WIFI_SETTLE:-3}" ;;
+        hidden) hidden_network && online_exit ;;
+        *[!0-9]*|"") ;;
+        *)  n=$((choice - 1))
+            [ -n "${NAMES[$n]:-}" ] || continue
+            connect "${NAMES[$n]}" "${SECS[$n]}" 0 && online_exit ;;
+    esac
+done
