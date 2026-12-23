@@ -115,7 +115,7 @@ choose_keyboard() {
           --menu -- "All keyboard layouts" 22 60 14 "${rows[@]}")" || rc=$?
         [[ "$rc" == 0 && -n "$choice" ]] || continue
       fi
-      loadkeys "$choice" >/dev/null 2>&1 || true
+      [[ "${AEGIX_DEMO:-0}" == 1 ]] || loadkeys "$choice" >/dev/null 2>&1 || true
       tui_ask --inputbox -- "Type a few keys to check them. Press Enter when done." 10 60 >/dev/null || true
       if tui_ask --yesno -- "Did the keys look right?" 8 50; then
         KEYMAP="$choice"
@@ -188,6 +188,84 @@ carry_wifi_profile() {
   return 0
 }
 ### <<< network helpers
+
+### >>> finish helpers (tested by tools/tests/test-install-finish.sh)
+INSTALL_NOTES="${AEGIX_INSTALL_NOTES:-/root/aegix-install.log}"
+# note TEXT: record a technical step in the log without showing it.
+note() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$INSTALL_NOTES" 2>/dev/null || true; }
+
+# read_desktop_status FILE: sets DESKTOP_STATE (ok|incomplete) and
+# DESKTOP_FAILED from what barbs.sh reported. No file means it never finished.
+read_desktop_status() {
+  DESKTOP_STATE=incomplete; DESKTOP_FAILED=0
+  [[ -r "$1" ]] || return 0
+  [[ "$(sed -n 's/^desktop=//p' "$1" | head -n 1)" == "ok" ]] && DESKTOP_STATE=ok
+  DESKTOP_FAILED="$(sed -n 's/^failed=//p' "$1" | head -n 1 | tr -cd '0-9')"
+  DESKTOP_FAILED="${DESKTOP_FAILED:-0}"
+  return 0
+}
+
+# finish_screen DESKTOP FAILED USERNAME: the last thing the user sees.
+# Returns 1 when the desktop is not usable (and then does not power off).
+finish_screen() {
+  local state="$1" failed="${2:-0}" user="$3" title body
+  if [[ "$state" == "ok" ]]; then
+    title="Aegix Linux is installed!"
+    body="$(printf '%s\n' \
+      '1. Press Enter. Your computer will turn off.' \
+      '2. When it is fully off, unplug the USB stick.' \
+      '3. Turn it back on and enjoy your new system.' \
+      '' \
+      'First it will ask for your disk password, then' \
+      "you log in as: $user")"
+    if (( failed > 0 )); then
+      body+="$(printf '\n%s' \
+      '' \
+      'Some extra programs could not be installed.' \
+      'The list is in /root/barbs-errors.log on your' \
+      'new system.')"
+    fi
+  else
+    title="The desktop setup did not finish"
+    body="$(printf '%s\n' \
+      'The base system is installed, but the Aegix desktop is not ready.' \
+      '' \
+      'The details are in /root/barbs-errors.log on the new system.' \
+      '' \
+      'Press Enter to go to the command line.')"
+  fi
+
+  if tui_available; then
+    if [[ "$state" == "ok" ]]; then
+      whiptail --title "$title" --ok-button "Turn off now" --msgbox -- "$body" 18 64 || true
+    else
+      whiptail --title "$title" --msgbox -- "$body" 14 72 || true
+    fi
+  else
+    printf '\n%s\n\n%s\n' "$title" "$body"
+    if [[ "$state" == "ok" ]]; then
+      printf '\n%s\n' "Type poweroff and press Enter."
+      return 0
+    fi
+  fi
+  [[ "$state" == "ok" ]] || return 1
+  if [[ "${AEGIX_DEMO:-0}" == 1 ]]; then
+    echo "demo: would power off"
+  else
+    poweroff
+  fi
+}
+### <<< finish helpers
+
+# sh install.sh --demo: show every screen with canned data and stop. It runs
+# before any check, package or disk command, so it is safe anywhere.
+if [[ "${1:-}" == "--demo" ]]; then
+  export AEGIX_DEMO=1 AEGIX_WIFI_DEMO=1
+  choose_keyboard
+  if demo_helper="$(find_wifi_helper)"; then bash "$demo_helper" --installer || true; fi
+  finish_screen ok 2 demo
+  exit 0
+fi
 
 ### -------------------------------
 ### sanity checks (live ISO env)
@@ -661,18 +739,16 @@ CHROOT_EOF
 
 # Fix fstab for timeshift compatibility if using btrfs
 if [[ "$FS_TYPE" == "btrfs" ]]; then
-  log "Fixing fstab for timeshift compatibility..."
+  note "Fixing fstab for timeshift compatibility"
   sed -i 's/subvolid=[0-9]*,//' /mnt/etc/fstab
 fi
 
 ### -------------------------------
 ### wrap up
 ### -------------------------------
-log "Syncing and unmounting..."
+read_desktop_status /mnt/root/barbs-status
+note "Syncing and unmounting"
 sync
 umount -R /mnt || true
 
-log "Installation finished!"
-log "Run: poweroff"
-log "Once the machine is fully off, remove the installation media."
-log "Then power on and select your drive from the boot menu."
+finish_screen "$DESKTOP_STATE" "$DESKTOP_FAILED" "$NEWUSER" || exit 1
