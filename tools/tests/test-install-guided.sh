@@ -81,6 +81,25 @@ g "guided_questions; $SHOW"
 ok "an empty password is refused"              'tui_saw "cannot be empty"'
 ok "a password the boot screen cannot type is refused" 'tui_saw "US keyboard" && grep -qxF "PW=plain1|plain1|plain1" "$T/out"'
 
+echo "the same rules in the live USB's language setting (en_US.UTF-8)"
+# The live USB runs in en_US.UTF-8, where character ranges do not mean what
+# they mean in the C locale. QEMU caught an ordinary password being refused.
+GENV="LC_ALL=en_US.UTF-8"
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|pw12' '0|pw12' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+g "guided_questions; $SHOW"
+ok "an ordinary password is accepted"          'grep -qxF "PW=pw12|pw12|pw12" "$T/out" && ! tui_saw "US keyboard"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|Sym!@#$%^&*()_+-=[]{};:,.<>/?~ 9' '0|Sym!@#$%^&*()_+-=[]{};:,.<>/?~ 9' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+g "guided_questions; $SHOW"
+ok "every US keyboard symbol is accepted"      '! tui_saw "US keyboard" && grep -q "USER=timothy" "$T/out"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|pässwörd' '0|pässwörd' '0|plain1' '0|plain1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+g "guided_questions; $SHOW"
+ok "an accented password is still refused"     'tui_saw "US keyboard" && grep -qxF "PW=plain1|plain1|plain1" "$T/out"'
+tui_script '0|/dev/nvme0n1' '0|émile' '0|Timothy' '0|timothy' '0|a1' '0|a1' '0|bücher' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+g "guided_questions; $SHOW"
+ok "accented and capital usernames are refused" '[ "$(grep -c "Use lowercase letters" "$FAKE_TUI_LOG")" -ge 2 ] && grep -q "USER=timothy" "$T/out"'
+ok "accented computer names are refused"       'tui_saw "Use letters, digits and" && grep -q "HOST=p50" "$T/out"'
+GENV=""
+
 echo "going back and changing your mind"
 tui_script '0|/dev/sdc' '1|' '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
 g "guided_questions; $SHOW"

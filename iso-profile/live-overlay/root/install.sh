@@ -22,7 +22,7 @@ need() { command -v "$1" >/dev/null 2>&1 || error_exit "missing dependency: $1";
 # background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
 # same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
 # others: docs/installer-palette.html in the AEGIX_AGENTIC notebook.
-export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=magenta,black title=brightcyan,black textbox=lightgray,black listbox=gray,black actsellistbox=yellow,brown button=yellow,brown compactbutton=cyan,black entry=white,blue shadow=gray,black}"
+export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=magenta,black title=brightcyan,black textbox=lightgray,black listbox=gray,black actsellistbox=yellow,brown button=yellow,brown compactbutton=cyan,black entry=white,blue shadow=gray,black roottext=cyan,black}"
 
 ### >>> keyboard helpers (tested by tools/tests/test-install-keyboard.sh)
 # The keyboard is chosen first: every password typed after this, and the disk
@@ -275,7 +275,9 @@ _prompt_eof() { printf '\nNo input, aborting.\n' >&2; exit 1; }
 # collide with root, a system account/group, or a group the user joins.
 # check_username NAME: succeed when the name is usable; otherwise print why.
 check_username() {
-  local __name="$1" __g
+  # C locale for the checks: in en_US.UTF-8 (the live USB) a range like [a-z]
+  # follows dictionary order and would let accented or capital letters in.
+  local __name="$1" __g LC_ALL=C
   if [[ ! "$__name" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
     echo "Use lowercase letters, digits, '_' or '-', starting with a letter or '_'."
     return 1
@@ -295,6 +297,7 @@ check_username() {
 
 # check_hostname NAME: succeed when the name is usable; otherwise print why.
 check_hostname() {
+  local LC_ALL=C
   [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] && return 0
   echo "Use letters, digits and '-' (1 to 63 chars, not starting or ending with '-')."
   return 1
@@ -425,6 +428,14 @@ Lowercase letters and digits, for example: sam" 12 64 "${NEWUSER:-aegix}")" || r
   done
 }
 
+# us_keyboard_only TEXT: true when every character is one a US keyboard types
+# (space to tilde). Checked in the C locale: in en_US.UTF-8, the live USB's
+# setting, that range means something else and refused ordinary passwords.
+us_keyboard_only() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[\ -~]*$ ]]
+}
+
 # ask_secret TITLE TEXT: ask for a password twice; prints it. Returns 1 on Back.
 # It must be typeable at the boot screen, which only knows a US keyboard's
 # characters until the system has started.
@@ -437,7 +448,7 @@ ask_secret() {
     if [[ -z "$pw" ]]; then note="The password cannot be empty.
 
 "; continue; fi
-    if [[ "$pw" =~ [^\ -~] ]]; then note="Use only letters, digits and symbols found on a US keyboard, so it can always be typed when the computer starts.
+    if ! us_keyboard_only "$pw"; then note="Use only letters, digits and symbols found on a US keyboard, so it can always be typed when the computer starts.
 
 "; continue; fi
     rc=0

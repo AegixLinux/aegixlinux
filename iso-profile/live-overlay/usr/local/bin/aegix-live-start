@@ -14,7 +14,7 @@ WAIT="${AEGIX_KEYRING_WAIT:-60}"
 # background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
 # same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
 # others: docs/installer-palette.html in the AEGIX_AGENTIC notebook.
-export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=magenta,black title=brightcyan,black textbox=lightgray,black listbox=gray,black actsellistbox=yellow,brown button=yellow,brown compactbutton=cyan,black entry=white,blue shadow=gray,black}"
+export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=magenta,black title=brightcyan,black textbox=lightgray,black listbox=gray,black actsellistbox=yellow,brown button=yellow,brown compactbutton=cyan,black entry=white,blue shadow=gray,black roottext=cyan,black}"
 
 if [ -n "${AEGIX_NO_WHIPTAIL:-}" ] || ! command -v whiptail >/dev/null 2>&1; then
     exec "$WELCOME"
