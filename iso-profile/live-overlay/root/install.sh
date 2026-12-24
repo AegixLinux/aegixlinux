@@ -234,6 +234,343 @@ carry_wifi_profile() {
 }
 ### <<< network helpers
 
+### >>> disk prompt helper (tested by tools/tests/test-install-prompts.sh)
+# choose_disk VAR DISK...: ask which of the listed disks to erase, and for a
+# typed YES. A slip (Enter alone, a typo, a partition name, "yes") asks again:
+# nothing is erased and the installer does not quit. Only end of input stops it.
+choose_disk() {
+  local __var="$1" __name __really __d __ok; shift
+  while :; do
+    IFS= read -rp "Enter target disk (e.g., /dev/nvme0n1): " __name \
+      || { printf '\nNo input, aborting. Nothing was erased.\n' >&2; exit 1; }
+    __name="${__name#"${__name%%[![:space:]]*}"}"; __name="${__name%"${__name##*[![:space:]]}"}"
+    __ok=0
+    for __d in "$@"; do [[ "$__d" == "$__name" ]] && __ok=1; done
+    if (( ! __ok )); then
+      echo "Type one of the disk names listed above, exactly, for example: $1" >&2
+      continue
+    fi
+    warn "THIS WILL WIPE $__name completely."
+    IFS= read -rp "Type YES in capitals to confirm, or press Enter to choose again: " __really \
+      || { printf '\nNo input, aborting. Nothing was erased.\n' >&2; exit 1; }
+    [[ "$__really" == "YES" ]] && break
+    echo "Nothing was erased." >&2
+  done
+  printf -v "$__var" '%s' "$__name"
+}
+### <<< disk prompt helper
+
+### >>> prompt helpers (tested by tools/tests/test-install-prompts.sh)
+# Every answer is validated HERE, before the disk is touched. Bad answers used
+# to be accepted and only fail at the very end, inside the chroot (useradd,
+# chpasswd), after the disk had already been wiped.
+# Helpers prompt on stderr (like read -p) and abort cleanly on end of input.
+
+# Groups the new user joins; used by useradd in the chroot below.
+NEWUSER_GROUPS="wheel,audio,video,storage,lp,network"
+
+_prompt_eof() { printf '\nNo input, aborting.\n' >&2; exit 1; }
+
+# prompt_username VAR DEFAULT: a name useradd will accept and that does not
+# collide with root, a system account/group, or a group the user joins.
+# check_username NAME: succeed when the name is usable; otherwise print why.
+check_username() {
+  local __name="$1" __g
+  if [[ ! "$__name" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+    echo "Use lowercase letters, digits, '_' or '-', starting with a letter or '_'."
+    return 1
+  fi
+  if (( ${#__name} > 32 )); then
+    echo "Usernames can be at most 32 characters."
+    return 1
+  fi
+  if [[ "$__name" == root || ",$NEWUSER_GROUPS," == *",$__name,"* ]] \
+     || { __g=$(getent passwd "$__name" | cut -d: -f3) && (( __g < 1000 )); } \
+     || { __g=$(getent group  "$__name" | cut -d: -f3) && (( __g < 1000 )); }; then
+    echo "'$__name' is already a system account or group, pick another."
+    return 1
+  fi
+  return 0
+}
+
+# check_hostname NAME: succeed when the name is usable; otherwise print why.
+check_hostname() {
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] && return 0
+  echo "Use letters, digits and '-' (1 to 63 chars, not starting or ending with '-')."
+  return 1
+}
+
+prompt_username() {
+  local __var="$1" __default="$2" __name
+  while :; do
+    IFS= read -rp "Username to create [$__default]: " __name || _prompt_eof
+    __name=${__name:-$__default}
+    check_username "$__name" >&2 && break
+  done
+  printf -v "$__var" '%s' "$__name"
+}
+
+# prompt_hostname VAR DEFAULT: a single RFC 1123 label (letters, digits,
+# hyphens; 1 to 63 chars; no leading or trailing hyphen).
+prompt_hostname() {
+  local __var="$1" __default="$2" __host
+  while :; do
+    IFS= read -rp "Hostname [$__default]: " __host || _prompt_eof
+    __host=${__host:-$__default}
+    check_hostname "$__host" >&2 && break
+  done
+  printf -v "$__var" '%s' "$__host"
+}
+
+# prompt_password VAR "Label": ask until the answer is non-empty and typed the
+# same twice (a mistyped, unconfirmed password locks you out just as badly).
+prompt_password() {
+  local __var="$1" __label="$2" __pw __pw2
+  while :; do
+    IFS= read -rsp "$__label: " __pw || _prompt_eof; echo >&2
+    if [[ -z "$__pw" ]]; then
+      echo "Password cannot be empty, try again." >&2
+      continue
+    fi
+    IFS= read -rsp "Confirm $__label: " __pw2 || _prompt_eof; echo >&2
+    [[ "$__pw" == "$__pw2" ]] && break
+    echo "Passwords do not match, try again." >&2
+  done
+  printf -v "$__var" '%s' "$__pw"
+}
+### <<< prompt helpers
+
+### >>> guided questions (tested by tools/tests/test-install-guided.sh)
+# The questions as full-screen steps: disk, name, password, computer name,
+# time zone, then a review. Nothing is erased until the last "Erase and
+# install". Back (or Escape) always returns to the step before.
+ZONEINFO_DIR="${AEGIX_ZONEINFO:-/usr/share/zoneinfo}"
+PASSWORD_MODE=one
+GQ_HOST=aegix
+DISK_LABEL=""
+
+gq() { local t="$1"; shift; whiptail --backtitle "Aegix Linux installer" --title "$t" "$@" 3>&1 1>&2 2>&3; }
+gq_msg() { whiptail --backtitle "Aegix Linux installer" --title "$1" --msgbox -- "$2" 13 70 1>&2; }
+
+human_size() { awk -v b="$1" 'BEGIN { if (b >= 1e12) printf "%.1f TB", b / 1e12; else printf "%d GB", b / 1e9 }'; }
+
+# list_disks: one line per disk Aegix can be installed on, as
+#   name|size|kind|model|what is on it
+# Never listed: the USB stick this installer started from, anything under
+# 20 GB, and things that are not disks.
+list_disks() {
+  local line name bytes tran rm model type parts kind contents
+  if [[ "${AEGIX_DEMO:-0}" == 1 ]]; then
+    printf '%s\n' '/dev/nvme0n1|512 GB|Internal drive|SAMSUNG MZVLB512|has Windows on it' \
+                  '/dev/sdb|1.0 TB|USB drive|Portable SSD|has files on it'
+    return 0
+  fi
+  while IFS= read -r line; do
+    [[ "$line" =~ NAME=\"([^\"]*)\"\ SIZE=\"([^\"]*)\"\ TRAN=\"([^\"]*)\"\ RM=\"([^\"]*)\"\ MODEL=\"([^\"]*)\"\ TYPE=\"([^\"]*)\" ]] || continue
+    name="${BASH_REMATCH[1]}"; bytes="${BASH_REMATCH[2]}"; tran="${BASH_REMATCH[3]}"
+    rm="${BASH_REMATCH[4]}"; model="${BASH_REMATCH[5]}"; type="${BASH_REMATCH[6]}"
+    [[ "$type" == "disk" ]] || continue
+    [[ "$bytes" =~ ^[0-9]+$ ]] && (( bytes >= 20000000000 )) || continue
+    parts="$(lsblk -nr -o FSTYPE,MOUNTPOINT "$name" 2>/dev/null || true)"
+    case "$parts" in *iso9660*|*/run/artix/bootmnt*|*/run/archiso*) continue ;; esac
+    kind="Internal drive"
+    if [[ "$tran" == "usb" || "$rm" == "1" ]]; then kind="USB drive"; fi
+    if [[ "$tran" == "mmc" || "$name" == *mmcblk* ]]; then kind="SD card"; fi
+    contents="has files on it"
+    case "$parts" in
+      *ntfs*) contents="has Windows on it" ;;
+      *crypto_LUKS*|*btrfs*|*ext4*|*ext3*|*xfs*|*f2fs*|*LVM2_member*) contents="has Linux on it" ;;
+    esac
+    [[ -n "${parts//[[:space:]]/}" ]] || contents="empty"
+    model="${model#"${model%%[![:space:]]*}"}"; model="${model%"${model##*[![:space:]]}"}"
+    printf '%s|%s|%s|%s|%s\n' "$name" "$(human_size "$bytes")" "$kind" "$model" "$contents"
+  done < <(lsblk -dpnb -P -o NAME,SIZE,TRAN,RM,MODEL,TYPE 2>/dev/null || true)
+}
+
+pick_disk() {
+  local rows=() line name size kind model contents choice rc=0 all
+  all="$(list_disks)"
+  if [[ -z "$all" ]]; then
+    gq_msg "No disk found" "No disk that Aegix can be installed on was found.
+
+Disks smaller than 20 GB, and the USB stick you started from, are not offered."
+    err "No disk to install on. To start again, type: sh install.sh"
+    exit 1
+  fi
+  while IFS='|' read -r name size kind model contents; do
+    rows+=("$name" "$(printf '%-14s %7s  %-20s %s' "$kind" "$size" "${model:0:20}" "$contents")")
+  done <<< "$all"
+  choice="$(gq "Where to install" --notags --default-item "${selected_device:-}" --ok-button "Choose" --cancel-button "Back" \
+    --menu -- "Choose the disk to install Aegix on.
+Everything on it will be erased, but only after you confirm at the end." 16 76 6 "${rows[@]}")" || rc=$?
+  [[ "$rc" == 0 && -n "$choice" ]] || return 1
+  selected_device="$choice"
+  while IFS='|' read -r name size kind model contents; do
+    if [[ "$name" == "$choice" ]]; then DISK_LABEL="$size ${model:-disk} ($kind, $name)"; fi
+  done <<< "$all"
+  return 0
+}
+
+ask_username() {
+  local name rc why note=""
+  while :; do
+    rc=0
+    name="$(gq "Your username" --cancel-button "Back" --inputbox -- "${note}Choose a username: the name you log in with.
+Lowercase letters and digits, for example: sam" 12 64 "${NEWUSER:-aegix}")" || rc=$?
+    [[ "$rc" == 0 ]] || return 1
+    if why="$(check_username "$name")"; then NEWUSER="$name"; return 0; fi
+    note="$why
+
+"
+  done
+}
+
+# ask_secret TITLE TEXT: ask for a password twice; prints it. Returns 1 on Back.
+# It must be typeable at the boot screen, which only knows a US keyboard's
+# characters until the system has started.
+ask_secret() {
+  local title="$1" text="$2" pw pw2 rc note=""
+  while :; do
+    rc=0
+    pw="$(gq "$title" --cancel-button "Back" --passwordbox -- "${note}${text}" 16 66)" || rc=$?
+    [[ "$rc" == 0 ]] || return 1
+    if [[ -z "$pw" ]]; then note="The password cannot be empty.
+
+"; continue; fi
+    if [[ "$pw" =~ [^\ -~] ]]; then note="Use only letters, digits and symbols found on a US keyboard, so it can always be typed when the computer starts.
+
+"; continue; fi
+    rc=0
+    pw2="$(gq "$title" --cancel-button "Back" --passwordbox -- "Type it once more, to be sure." 10 66)" || rc=$?
+    [[ "$rc" == 0 ]] || return 1
+    if [[ "$pw" == "$pw2" ]]; then printf '%s' "$pw"; return 0; fi
+    note="The two passwords did not match. Try again.
+
+"
+  done
+}
+
+ask_passwords() {
+  local one u r d
+  if [[ "$PASSWORD_MODE" == "one" ]]; then
+    one="$(ask_secret "Your password" "Choose one password for everything:
+
+  * logging in
+  * admin tasks
+  * it unlocks your encrypted disk each time
+    the computer starts")" || return 1
+    USERPASS="$one"; ROOTPASS="$one"; LUKS_PASS="$one"
+    return 0
+  fi
+  u="$(ask_secret "Login password" "Password for logging in as ${NEWUSER:-you}.")" || return 1
+  r="$(ask_secret "Admin password" "Password for admin tasks (the root account).")" || return 1
+  d="$(ask_secret "Disk password" "Disk password: it unlocks your encrypted disk each time the computer starts.")" || return 1
+  USERPASS="$u"; ROOTPASS="$r"; LUKS_PASS="$d"
+}
+
+ask_hostname() {
+  local name rc why note=""
+  while :; do
+    rc=0
+    name="$(gq "Computer name" --cancel-button "Back" --inputbox -- "${note}A name for this computer. Other devices on your
+network see it. Press Enter to keep the suggestion." 12 64 "$GQ_HOST")" || rc=$?
+    [[ "$rc" == 0 ]] || return 1
+    if why="$(check_hostname "$name")"; then GQ_HOST="$name"; return 0; fi
+    note="$why
+
+"
+  done
+}
+
+ask_timezone() {
+  local rows=() r region city rc current="${HOST_TZ:-${HOST_TZ_DEFAULT:-America/New_York}}" cities
+  for r in Africa America Antarctica Asia Atlantic Australia Europe Indian Pacific; do
+    if [[ -d "$ZONEINFO_DIR/$r" ]]; then rows+=("$r" "$r"); fi
+  done
+  if [[ -e "$ZONEINFO_DIR/UTC" ]]; then rows+=("UTC" "UTC (no local time zone)"); fi
+  while :; do
+    rc=0
+    region="$(gq "Time zone" --notags --default-item "${current%%/*}" --ok-button "Choose" --cancel-button "Back" \
+      --menu -- "Which part of the world are you in?" 18 60 10 "${rows[@]}")" || rc=$?
+    [[ "$rc" == 0 && -n "$region" ]] || return 1
+    if [[ "$region" == "UTC" ]]; then HOST_TZ="UTC"; return 0; fi
+    cities="$(find "$ZONEINFO_DIR/$region" -type f 2>/dev/null | sed "s|^$ZONEINFO_DIR/$region/||" | sort)"
+    local crow=()
+    for city in $cities; do crow+=("$city" "${city//_/ }"); done
+    rc=0
+    city="$(gq "Time zone" --notags --default-item "${current#*/}" --ok-button "Choose" --cancel-button "Back" \
+      --menu -- "Pick the city nearest to you in $region." 20 60 12 "${crow[@]}")" || rc=$?
+    if [[ "$rc" == 0 && -n "$city" ]]; then HOST_TZ="$region/$city"; return 0; fi
+  done
+}
+
+review() {
+  local choice rc pwtext mode
+  while :; do
+    pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
+    rc=0
+    choice="$(gq "Check your choices" --notags --default-item disk --ok-button "Choose" --cancel-button "Back" \
+      --menu -- "Choose a line to change it. Nothing is erased yet." 18 76 8 \
+      disk     "Disk:           $DISK_LABEL" \
+      user     "Username:       $NEWUSER" \
+      password "Password:       $pwtext" \
+      host     "Computer name:  $GQ_HOST" \
+      tz       "Time zone:      $HOST_TZ" \
+      keyboard "Keyboard:       ${KEYMAP:-us}" \
+      install  ">>> Erase the disk and install Aegix")" || rc=$?
+    [[ "$rc" == 0 && -n "$choice" ]] || return 1
+    case "$choice" in
+      disk) pick_disk || true ;;
+      user) ask_username || true ;;
+      host) ask_hostname || true ;;
+      tz) ask_timezone || true ;;
+      keyboard) choose_keyboard ;;
+      password)
+        rc=0
+        mode="$(gq "Password" --notags --default-item "$PASSWORD_MODE" --cancel-button "Back" --menu -- "How many passwords?" 12 70 2 \
+          one "One password for everything (simplest)" \
+          separate "Separate passwords for login, admin and disk")" || rc=$?
+        if [[ "$rc" == 0 && -n "$mode" ]]; then
+          PASSWORD_MODE="$mode"
+          ask_passwords || true
+        fi ;;
+      install)
+        if gq "Last check" --defaultno --yes-button "Erase and install" --no-button "Go back" --yesno -- "Everything on
+
+  $DISK_LABEL
+
+will be erased. This cannot be undone." 13 70; then
+          return 0
+        fi ;;
+    esac
+  done
+}
+
+# guided_questions: run the steps in order; sets selected_device, NEWUSER,
+# USERPASS, ROOTPASS, LUKS_PASS, HOSTNAME and HOST_TZ.
+guided_questions() {
+  local steps=(pick_disk ask_username ask_passwords ask_hostname ask_timezone review) i=0 rc
+  NEWUSER="${NEWUSER:-}"; HOST_TZ="${HOST_TZ:-}"; selected_device="${selected_device:-}"
+  while (( i < ${#steps[@]} )); do
+    rc=0
+    "${steps[$i]}" || rc=$?
+    if (( rc == 0 )); then i=$((i + 1)); continue; fi
+    if (( i > 0 )); then i=$((i - 1)); continue; fi
+    # Back on the first step: leave only if the user says so. Escape or no
+    # answer at all also leaves, so this can never spin.
+    rc=0
+    gq "Aegix Linux" --defaultno --yes-button "Leave" --no-button "Stay" --yesno -- "Leave the installer?
+
+Nothing has been changed on this computer." 10 60 || rc=$?
+    if (( rc != 1 )); then
+      err "The installer was left before anything was changed. To start again, type: sh install.sh"
+      exit 1
+    fi
+  done
+  HOSTNAME="$GQ_HOST"
+}
+### <<< guided questions
+
 ### >>> finish helpers (tested by tools/tests/test-install-finish.sh)
 INSTALL_NOTES="${AEGIX_INSTALL_NOTES:-/root/aegix-install.log}"
 # note TEXT: record a technical step in the log without showing it.
@@ -308,7 +645,8 @@ if [[ "${1:-}" == "--demo" ]]; then
   export AEGIX_DEMO=1 AEGIX_WIFI_DEMO=1
   choose_keyboard
   if demo_helper="$(find_wifi_helper)"; then bash "$demo_helper" --installer || true; fi
-  finish_screen ok 2 demo
+  guided_questions
+  finish_screen ok 2 "$NEWUSER"
   exit 0
 fi
 
@@ -378,130 +716,35 @@ BOOTLABEL=${BOOTLABEL:-Aegix}
 ROOT_MAPPER_NAME=${ROOT_MAPPER_NAME:-cryptroot}
 AEGIX_BASE_URL="https://aegixlinux.org"
 
-### >>> disk prompt helper (tested by tools/tests/test-install-prompts.sh)
-# choose_disk VAR DISK...: ask which of the listed disks to erase, and for a
-# typed YES. A slip (Enter alone, a typo, a partition name, "yes") asks again:
-# nothing is erased and the installer does not quit. Only end of input stops it.
-choose_disk() {
-  local __var="$1" __name __really __d __ok; shift
-  while :; do
-    IFS= read -rp "Enter target disk (e.g., /dev/nvme0n1): " __name \
-      || { printf '\nNo input, aborting. Nothing was erased.\n' >&2; exit 1; }
-    __name="${__name#"${__name%%[![:space:]]*}"}"; __name="${__name%"${__name##*[![:space:]]}"}"
-    __ok=0
-    for __d in "$@"; do [[ "$__d" == "$__name" ]] && __ok=1; done
-    if (( ! __ok )); then
-      echo "Type one of the disk names listed above, exactly, for example: $1" >&2
-      continue
-    fi
-    warn "THIS WILL WIPE $__name completely."
-    IFS= read -rp "Type YES in capitals to confirm, or press Enter to choose again: " __really \
-      || { printf '\nNo input, aborting. Nothing was erased.\n' >&2; exit 1; }
-    [[ "$__really" == "YES" ]] && break
-    echo "Nothing was erased." >&2
-  done
-  printf -v "$__var" '%s' "$__name"
-}
-### <<< disk prompt helper
 
 ### -------------------------------
-### pick target disk
+### the questions: disk, name, passwords, computer name, time zone
 ### -------------------------------
-log "Detecting block devices..."
-mapfile -t DEV_CHOICES < <(lsblk -dpno NAME,SIZE,MODEL | grep -E "/dev/(nvme|sd|vd|mmcblk)" || true)
-(( ${#DEV_CHOICES[@]} )) || error_exit "No suitable disks found."
-
-printf "\nAvailable disks:\n"; printf "  %s\n" "${DEV_CHOICES[@]}"; printf "\n"
-mapfile -t DEV_NAMES < <(printf '%s\n' "${DEV_CHOICES[@]}" | awk '{print $1}')
-choose_disk selected_device "${DEV_NAMES[@]}"
-
-### -------------------------------
-### basic questions
-### -------------------------------
-### >>> prompt helpers (tested by tools/tests/test-install-prompts.sh)
-# Every answer is validated HERE, before the disk is touched. Bad answers used
-# to be accepted and only fail at the very end, inside the chroot (useradd,
-# chpasswd), after the disk had already been wiped.
-# Helpers prompt on stderr (like read -p) and abort cleanly on end of input.
-
-# Groups the new user joins; used by useradd in the chroot below.
-NEWUSER_GROUPS="wheel,audio,video,storage,lp,network"
-
-_prompt_eof() { printf '\nNo input, aborting.\n' >&2; exit 1; }
-
-# prompt_username VAR DEFAULT: a name useradd will accept and that does not
-# collide with root, a system account/group, or a group the user joins.
-prompt_username() {
-  local __var="$1" __default="$2" __name __g
-  while :; do
-    IFS= read -rp "Username to create [$__default]: " __name || _prompt_eof
-    __name=${__name:-$__default}
-    if [[ ! "$__name" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
-      echo "Use lowercase letters, digits, '_' or '-', starting with a letter or '_'." >&2
-      continue
-    fi
-    if (( ${#__name} > 32 )); then
-      echo "Usernames can be at most 32 characters." >&2
-      continue
-    fi
-    if [[ "$__name" == root || ",$NEWUSER_GROUPS," == *",$__name,"* ]] \
-       || { __g=$(getent passwd "$__name" | cut -d: -f3) && (( __g < 1000 )); } \
-       || { __g=$(getent group  "$__name" | cut -d: -f3) && (( __g < 1000 )); }; then
-      echo "'$__name' is already a system account or group, pick another." >&2
-      continue
-    fi
-    break
-  done
-  printf -v "$__var" '%s' "$__name"
-}
-
-# prompt_hostname VAR DEFAULT: a single RFC 1123 label (letters, digits,
-# hyphens; 1 to 63 chars; no leading or trailing hyphen).
-prompt_hostname() {
-  local __var="$1" __default="$2" __host
-  while :; do
-    IFS= read -rp "Hostname [$__default]: " __host || _prompt_eof
-    __host=${__host:-$__default}
-    [[ "$__host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] && break
-    echo "Use letters, digits and '-' (1 to 63 chars, not starting or ending with '-')." >&2
-  done
-  printf -v "$__var" '%s' "$__host"
-}
-
-# prompt_password VAR "Label": ask until the answer is non-empty and typed the
-# same twice (a mistyped, unconfirmed password locks you out just as badly).
-prompt_password() {
-  local __var="$1" __label="$2" __pw __pw2
-  while :; do
-    IFS= read -rsp "$__label: " __pw || _prompt_eof; echo >&2
-    if [[ -z "$__pw" ]]; then
-      echo "Password cannot be empty, try again." >&2
-      continue
-    fi
-    IFS= read -rsp "Confirm $__label: " __pw2 || _prompt_eof; echo >&2
-    [[ "$__pw" == "$__pw2" ]] && break
-    echo "Passwords do not match, try again." >&2
-  done
-  printf -v "$__var" '%s' "$__pw"
-}
-### <<< prompt helpers
-
-prompt_hostname HOSTNAME aegix
-prompt_username NEWUSER aegix
-prompt_password USERPASS "Password for $NEWUSER"
-prompt_password ROOTPASS "Password for root"
-read -rp "Timezone [$HOST_TZ_DEFAULT]: " HOST_TZ; HOST_TZ=${HOST_TZ:-$HOST_TZ_DEFAULT}
-read -rp "Locale to enable [$LOCALE_DEFAULT]: " LOCALE; LOCALE=${LOCALE:-$LOCALE_DEFAULT}
-
-# LUKS is mandatory on Aegix. Full-disk encryption is part of the distro's
-# identity, not an option. (If you don't want LUKS, don't install Aegix.)
+# Disk encryption is mandatory on Aegix: it is part of the distro's identity,
+# not an option.
 USE_LUKS=y
-while :; do
-  read -rsp "LUKS passphrase (required): " LUKS_PASS; echo
-  read -rsp "Confirm LUKS passphrase: " LUKS_PASS2; echo
-  [[ -n "$LUKS_PASS" && "$LUKS_PASS" == "$LUKS_PASS2" ]] && break
-  echo "Passphrases empty or mismatched, try again."
-done
+LOCALE="${LOCALE:-$LOCALE_DEFAULT}"
+
+if tui_available; then
+  guided_questions
+else
+  # Typed questions, for a system without whiptail (install.sh fetched on its
+  # own onto another live ISO).
+  log "Detecting block devices..."
+  mapfile -t DEV_CHOICES < <(lsblk -dpno NAME,SIZE,MODEL | grep -E "/dev/(nvme|sd|vd|mmcblk)" || true)
+  (( ${#DEV_CHOICES[@]} )) || error_exit "No suitable disks found."
+
+  printf "\nAvailable disks:\n"; printf "  %s\n" "${DEV_CHOICES[@]}"; printf "\n"
+  mapfile -t DEV_NAMES < <(printf '%s\n' "${DEV_CHOICES[@]}" | awk '{print $1}')
+  choose_disk selected_device "${DEV_NAMES[@]}"
+
+  prompt_hostname HOSTNAME aegix
+  prompt_username NEWUSER aegix
+  prompt_password USERPASS "Password for $NEWUSER"
+  prompt_password ROOTPASS "Password for root (admin tasks)"
+  read -rp "Timezone [$HOST_TZ_DEFAULT]: " HOST_TZ; HOST_TZ=${HOST_TZ:-$HOST_TZ_DEFAULT}
+  prompt_password LUKS_PASS "Disk password (it encrypts your disk; you type it at every start)"
+fi
 
 ### -------------------------------
 ### download installation files
