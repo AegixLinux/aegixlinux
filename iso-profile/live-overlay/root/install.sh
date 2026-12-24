@@ -357,6 +357,7 @@ ZONEINFO_DIR="${AEGIX_ZONEINFO:-/usr/share/zoneinfo}"
 PASSWORD_MODE=one
 GQ_HOST=aegix
 DISK_LABEL=""
+DISK_SHORT=""
 
 gq() { local t="$1"; shift; whiptail --backtitle "Aegix Linux installer" --title "$t" "$@" 3>&1 1>&2 2>&3; }
 gq_msg() { whiptail --backtitle "Aegix Linux installer" --title "$1" --msgbox -- "$2" 13 70 1>&2; }
@@ -415,7 +416,10 @@ Everything on it will be erased, but only after you confirm at the end." 16 76 6
   [[ "$rc" == 0 && -n "$choice" ]] || return 1
   selected_device="$choice"
   while IFS='|' read -r name size kind model contents; do
-    if [[ "$name" == "$choice" ]]; then DISK_LABEL="$size ${model:-disk} ($kind, $name)"; fi
+    if [[ "$name" == "$choice" ]]; then
+      DISK_LABEL="$size ${model:-disk} ($kind, $name)"
+      DISK_SHORT="$size ${model:-disk}"
+    fi
   done <<< "$all"
   return 0
 }
@@ -521,38 +525,25 @@ ask_timezone() {
   done
 }
 
+# review: one screen with every choice and two buttons: Install, or Change
+# something (which lists the choices). Returns 0 to install, 1 to go back a step.
 review() {
-  local choice rc pwtext mode oldmode
+  local rc pwtext
   while :; do
     pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
     rc=0
-    choice="$(gq "Check your choices" --notags --default-item disk --ok-button "Choose" --cancel-button "Back" \
-      --menu -- "Choose a line to change it. Nothing is erased yet." 18 76 8 \
-      disk     "Disk:           $DISK_LABEL" \
-      user     "Username:       $NEWUSER" \
-      password "Password:       $pwtext" \
-      host     "Computer name:  $GQ_HOST" \
-      tz       "Time zone:      $HOST_TZ" \
-      keyboard "Keyboard:       ${KEYMAP:-us}" \
-      install  ">>> Erase the disk and install Aegix")" || rc=$?
-    [[ "$rc" == 0 && -n "$choice" ]] || return 1
-    case "$choice" in
-      disk) pick_disk || true ;;
-      user) ask_username || true ;;
-      host) ask_hostname || true ;;
-      tz) ask_timezone || true ;;
-      keyboard) choose_keyboard ;;
-      password)
-        rc=0
-        mode="$(gq "Password" --notags --default-item "$PASSWORD_MODE" --cancel-button "Back" --menu -- "How many passwords?" 12 70 2 \
-          one "One password for everything (simplest)" \
-          separate "Separate passwords for login, admin and disk")" || rc=$?
-        if [[ "$rc" == 0 && -n "$mode" ]]; then
-          oldmode="$PASSWORD_MODE"
-          PASSWORD_MODE="$mode"
-          ask_passwords || PASSWORD_MODE="$oldmode"   # backed out: nothing changed
-        fi ;;
-      install)
+    gq "Ready to install" --yes-button "Install" --no-button "Change something" --yesno -- "Aegix will be installed like this:
+
+  Disk           $DISK_SHORT
+  Username       $NEWUSER
+  Password       $pwtext
+  Computer name  $GQ_HOST
+  Time zone      $HOST_TZ
+  Keyboard       ${KEYMAP:-us}
+
+Nothing is erased yet." 17 72 || rc=$?
+    case "$rc" in
+      0)
         if gq "Last check" --defaultno --yes-button "Erase and install" --no-button "Go back" --yesno -- "Everything on
 
   $DISK_LABEL
@@ -560,8 +551,42 @@ review() {
 will be erased. This cannot be undone." 13 70; then
           return 0
         fi ;;
+      1) change_something ;;
+      *) return 1 ;;   # Escape: back to the step before
     esac
   done
+}
+
+# change_something: pick one choice to change, then return to the summary.
+change_something() {
+  local choice rc=0 mode oldmode
+  choice="$(gq "Change something" --notags --ok-button "Change" --cancel-button "Done" \
+    --menu -- "What do you want to change?" 16 60 6 \
+    disk     "The disk to install on" \
+    user     "Your username" \
+    password "Your password" \
+    host     "The computer's name" \
+    tz       "The time zone" \
+    keyboard "The keyboard layout")" || rc=$?
+  [[ "$rc" == 0 && -n "$choice" ]] || return 0
+  case "$choice" in
+    disk) pick_disk || true ;;
+    user) ask_username || true ;;
+    host) ask_hostname || true ;;
+    tz) ask_timezone || true ;;
+    keyboard) choose_keyboard ;;
+    password)
+      rc=0
+      mode="$(gq "Password" --notags --default-item "$PASSWORD_MODE" --cancel-button "Back" --menu -- "How many passwords?" 12 70 2 \
+        one "One password for everything (simplest)" \
+        separate "Separate passwords for login, admin and disk")" || rc=$?
+      if [[ "$rc" == 0 && -n "$mode" ]]; then
+        oldmode="$PASSWORD_MODE"
+        PASSWORD_MODE="$mode"
+        ask_passwords || PASSWORD_MODE="$oldmode"   # backed out: nothing changed
+      fi ;;
+  esac
+  return 0
 }
 
 # guided_questions: run the steps in order; sets selected_device, NEWUSER,

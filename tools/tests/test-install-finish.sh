@@ -72,14 +72,14 @@ echo "install.sh --demo"
 for c in pacman parted cryptsetup mkfs.fat basestrap artix-chroot mkfs.btrfs umount; do
     fake "$c" "echo $c >> \"\$T/danger.log\""
 done
-tui_script '0|us' '0|' '0|' '0|1' '0|demo1234' '0|/dev/nvme0n1' '0|sam' '0|pw1' '0|pw1' '0|aegix' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|us' '0|' '0|' '0|1' '0|demo1234' '0|/dev/nvme0n1' '0|sam' '0|pw1' '0|pw1' '0|aegix' '0|Europe' '0|Berlin' '0|' '0|'
 env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_WIFI_SETTLE=0 AEGIX_INSTALL_NOTES="$T/notes" \
     AEGIX_WIFI_HELPER="$HERE/../../iso-profile/live-overlay/root/aegix-wifi" \
     timeout 20 bash "$INSTALL" --demo < /dev/null > "$T/out" 2>&1
 rc=$?
 ok "runs to the end"                       '[ $rc = 0 ] && grep -qxF "demo: would power off" "$T/out"'
 ok "shows keyboard, Wi-Fi and finish"      'tui_saw "Choose your keyboard layout" && tui_saw "Choose your Wi-Fi network" && tui_saw "Aegix Linux is installed!"'
-ok "shows the guided questions and the review" 'tui_saw "Where to install" && tui_saw "Check your choices" && tui_saw "you log in as: sam"'
+ok "shows the guided questions and the review" 'tui_saw "Where to install" && tui_saw "Ready to install" && tui_saw "you log in as: sam"'
 ok "touches no disk or package command"    '[ ! -s "$T/danger.log" ]'
 ok "does not power off"                    '[ ! -s "$T/poweroff.log" ]'
 

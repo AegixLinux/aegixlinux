@@ -60,23 +60,25 @@ ok "disks under 20 GB are not offered"       '! grep -q "/dev/sdb|" "$T/out"'
 ok "loop devices are not offered"            '! grep -q "loop0" "$T/out"'
 
 echo "the whole flow"
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|pw one 1' '0|pw one 1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|pw one 1' '0|pw one 1' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "answers land in the installer's variables" 'grep -qxF "DISK=/dev/nvme0n1 USER=timothy HOST=p50 TZ=Europe/Berlin" "$T/out"'
 ok "one password serves login, admin and disk" 'grep -qxF "PW=pw one 1|pw one 1|pw one 1" "$T/out"'
 ok "the disk is chosen from a list"            'tui_saw "Internal drive" && tui_saw "has Linux on it"'
 ok "encryption is explained in plain words"    'tui_saw "unlocks your encrypted disk" && ! grep -qi "luks" "$FAKE_TUI_LOG"'
-ok "review does not start on the install row"  '! grep -F "Check your choices" "$FAKE_TUI_LOG" | grep -q -- "--default-item install"'
+ok "the summary lists every choice on one screen" 'tui_saw "Ready to install" && tui_saw "Username       timothy" && tui_saw "Computer name  p50" && tui_saw "Time zone      Europe/Berlin" && tui_saw "512 GB SAMSUNG MZVLB512"'
+ok "its buttons say what they do"              'grep -q -- "--yes-button Install --no-button Change something" "$FAKE_TUI_LOG"'
+ok "every summary line fits the box"           '[ -z "$(awk "/Ready to install/,/Nothing is erased yet/" "$FAKE_TUI_LOG" | awk "length > 70 && !/--title/")" ]'
 ok "the last question names the disk"          'tui_saw "512 GB" && tui_saw "will be erased"'
 ok "the erase question defaults to going back" 'grep -q -- "--defaultno --yes-button Erase and install --no-button Go back" "$FAKE_TUI_LOG"'
 
 echo "mistakes are caught on the spot"
-tui_script '0|/dev/nvme0n1' '0|Bad Name' '0|root' '0|timothy' '0|one' '0|two' '0|same' '0|same' '0|bad host' '0|p50' '0|Europe' '0|Paris' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|Bad Name' '0|root' '0|timothy' '0|one' '0|two' '0|same' '0|same' '0|bad host' '0|p50' '0|Europe' '0|Paris' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "bad and reserved usernames are re-asked"   'tui_saw "Use lowercase letters" && tui_saw "already a system account" && grep -q "USER=timothy" "$T/out"'
 ok "mismatched passwords are re-asked"         'tui_saw "did not match" && grep -qxF "PW=same|same|same" "$T/out"'
 ok "bad computer names are re-asked"           'tui_saw "Use letters, digits and" && grep -q "HOST=p50" "$T/out"'
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|' '0|pässwörd' '0|pässwörd' '0|plain1' '0|plain1' '0|p50' '0|Asia' '0|Tokyo' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|' '0|pässwörd' '0|pässwörd' '0|plain1' '0|plain1' '0|p50' '0|Asia' '0|Tokyo' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "an empty password is refused"              'tui_saw "cannot be empty"'
 ok "a password the boot screen cannot type is refused" 'tui_saw "US keyboard" && grep -qxF "PW=plain1|plain1|plain1" "$T/out"'
@@ -86,41 +88,48 @@ echo "the same rules in the live USB's language setting (en_US.UTF-8)"
 # they mean in the C locale. QEMU caught an ordinary password being refused.
 ok "this machine has the en_US.UTF-8 locale, so these checks are real" 'locale -a | grep -qiE "^en_US\.utf-?8\$"'
 GENV="LC_ALL=en_US.UTF-8"
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|pw12' '0|pw12' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|pw12' '0|pw12' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "an ordinary password is accepted"          'grep -qxF "PW=pw12|pw12|pw12" "$T/out" && ! tui_saw "US keyboard"'
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|Sym!@#$%^&*()_+-=[]{};:,.<>/?~ 9' '0|Sym!@#$%^&*()_+-=[]{};:,.<>/?~ 9' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|Sym!@#$%^&*()_+-=[]{};:,.<>/?~ 9' '0|Sym!@#$%^&*()_+-=[]{};:,.<>/?~ 9' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "every US keyboard symbol is accepted"      '! tui_saw "US keyboard" && grep -q "USER=timothy" "$T/out"'
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|pässwörd' '0|pässwörd' '0|plain1' '0|plain1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|pässwörd' '0|pässwörd' '0|plain1' '0|plain1' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "an accented password is still refused"     'tui_saw "US keyboard" && grep -qxF "PW=plain1|plain1|plain1" "$T/out"'
-tui_script '0|/dev/nvme0n1' '0|émile' '0|Timothy' '0|timothy' '0|a1' '0|a1' '0|bücher' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|émile' '0|Timothy' '0|timothy' '0|a1' '0|a1' '0|bücher' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "accented and capital usernames are refused" '[ "$(grep -c "Use lowercase letters" "$FAKE_TUI_LOG")" -ge 2 ] && grep -q "USER=timothy" "$T/out"'
 ok "accented computer names are refused"       'tui_saw "Use letters, digits and" && grep -q "HOST=p50" "$T/out"'
 GENV=""
 
 echo "going back and changing your mind"
-tui_script '0|/dev/sdc' '1|' '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
+tui_script '0|/dev/sdc' '1|' '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
 g "guided_questions; $SHOW"
 ok "Back at the name returns to the disk list" 'grep -q "DISK=/dev/nvme0n1 USER=timothy" "$T/out"'
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|install' '1|' '0|disk' '0|/dev/sdc' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|' '1|' '1|' '0|disk' '0|/dev/sdc' '0|' '0|'
 g "guided_questions; $SHOW"
-ok "saying no at the erase question erases nothing and returns to review" 'grep -q "DISK=/dev/sdc" "$T/out"'
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|password' '0|separate' '0|u1' '0|u1' '0|r1' '0|r1' '0|d1' '0|d1' '0|tz' '0|America' '0|Argentina/Salta' '0|install' '0|'
+ok "saying no at the erase question erases nothing and returns to the summary" 'grep -q "DISK=/dev/sdc" "$T/out"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '1|' '0|password' '0|separate' '0|u1' '0|u1' '0|r1' '0|r1' '0|d1' '0|d1' '1|' '0|tz' '0|America' '0|Argentina/Salta' '0|' '0|'
 g "guided_questions; $SHOW"
-ok "separate passwords can be set from review" 'grep -qxF "PW=u1|r1|d1" "$T/out"'
-ok "time zone can be changed from review"      'grep -q "TZ=America/Argentina/Salta" "$T/out"'
+ok "separate passwords can be set from the change list" 'grep -qxF "PW=u1|r1|d1" "$T/out"'
+ok "time zone can be changed from the change list"      'grep -q "TZ=America/Argentina/Salta" "$T/out"'
+
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '1|' '1|' '0|' '0|'
+g "guided_questions; $SHOW"
+ok "Done in the change list returns to the summary" 'tui_saw "What do you want to change" && grep -q "USER=timothy" "$T/out"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '255|' '0|Europe' '0|Paris' '0|' '0|'
+g "guided_questions; $SHOW"
+ok "Escape on the summary goes back one step"  'grep -q "TZ=Europe/Paris" "$T/out"'
 
 echo "never stuck, never silent"
 tui_script; g "guided_questions; echo CONTINUED"
 ok "end of input stops with a message, nothing chosen" '[ $rc != 0 ] && [ $rc != 124 ] && ! grep -q CONTINUED "$T/out" && grep -qF "sh install.sh" "$T/out"'
-tui_script '1|' '1|' '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'; g "guided_questions; $SHOW"
+tui_script '1|' '1|' '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'; g "guided_questions; $SHOW"
 ok "Back on the first screen asks before leaving; Stay stays" 'tui_saw "Leave the installer" && grep -q "DISK=/dev/nvme0n1 USER=timothy" "$T/out"'
-tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|password' '0|separate' '1|' '0|install' '0|'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '1|' '0|password' '0|separate' '1|' '0|' '0|'
 g "guided_questions; $SHOW"
-ok "backing out of separate passwords keeps one password, and says so" 'grep -qxF "PW=a1|a1|a1" "$T/out" && ! grep -q "Password:       separate passwords" "$FAKE_TUI_LOG"'
+ok "backing out of separate passwords keeps one password, and says so" 'grep -qxF "PW=a1|a1|a1" "$T/out" && ! grep -q "Password       separate passwords" "$FAKE_TUI_LOG"'
 touch "$T/nodisks"; tui_script; g "guided_questions; echo CONTINUED"
 ok "no usable disk: says so and stops"         '[ $rc != 0 ] && tui_saw "No disk" && ! grep -q CONTINUED "$T/out"'
 : > "$T/nodisks.off"; mv "$T/nodisks" "$T/nodisks.off"
