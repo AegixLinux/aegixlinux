@@ -49,7 +49,9 @@ ok "a box says which step it stopped in"       'tui_saw "The install stopped" &&
 ok "it shows the last lines of the log"        'tui_saw "failed retrieving file core.db"'
 ok "it says where the full log is"             'tui_saw "'"$T/log"'"'
 ok "the terminal gets a pointer too"           'grep -q "less " "$T/screen"'
-p 'quiet_start; stage 2 "Installing the base system" tick; kill -INT $$; sleep 5; echo "not reached"'
+# bash runs a signal trap once the command in the foreground ends, so keep that
+# command short: a long one made this case time out when every test ran at once.
+p 'quiet_start; stage 2 "Installing the base system" tick; kill -INT $$; sleep 1; echo "not reached"'
 ok "Ctrl+C is not silent: the box appears"     'tui_saw "The install stopped" && tui_saw "Installing the base system" && [ $rc != 0 ] && ! grep -q "not reached" "$T/screen" "$T/log"'
 fake umount 'echo "umount $*" >> "$T/release.log"'; fake cryptsetup 'echo "cryptsetup $*" >> "$T/release.log"'
 : > "$T/release.log"; p 'ROOT_MAPPER_NAME=cryptroot; quiet_start; stage 1 "Preparing the disk"; false'
