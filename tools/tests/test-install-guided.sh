@@ -84,6 +84,7 @@ ok "a password the boot screen cannot type is refused" 'tui_saw "US keyboard" &&
 echo "the same rules in the live USB's language setting (en_US.UTF-8)"
 # The live USB runs in en_US.UTF-8, where character ranges do not mean what
 # they mean in the C locale. QEMU caught an ordinary password being refused.
+ok "this machine has the en_US.UTF-8 locale, so these checks are real" 'locale -a | grep -qiE "^en_US\.utf-?8\$"'
 GENV="LC_ALL=en_US.UTF-8"
 tui_script '0|/dev/nvme0n1' '0|timothy' '0|pw12' '0|pw12' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'
 g "guided_questions; $SHOW"
@@ -115,8 +116,11 @@ ok "time zone can be changed from review"      'grep -q "TZ=America/Argentina/Sa
 echo "never stuck, never silent"
 tui_script; g "guided_questions; echo CONTINUED"
 ok "end of input stops with a message, nothing chosen" '[ $rc != 0 ] && [ $rc != 124 ] && ! grep -q CONTINUED "$T/out" && grep -qF "sh install.sh" "$T/out"'
-tui_script '1|' '1|'; g "guided_questions; echo CONTINUED"
-ok "Back on the first screen asks before leaving; No stays" 'tui_saw "Leave the installer"'
+tui_script '1|' '1|' '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|install' '0|'; g "guided_questions; $SHOW"
+ok "Back on the first screen asks before leaving; Stay stays" 'tui_saw "Leave the installer" && grep -q "DISK=/dev/nvme0n1 USER=timothy" "$T/out"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|password' '0|separate' '1|' '0|install' '0|'
+g "guided_questions; $SHOW"
+ok "backing out of separate passwords keeps one password, and says so" 'grep -qxF "PW=a1|a1|a1" "$T/out" && ! grep -q "Password:       separate passwords" "$FAKE_TUI_LOG"'
 touch "$T/nodisks"; tui_script; g "guided_questions; echo CONTINUED"
 ok "no usable disk: says so and stops"         '[ $rc != 0 ] && tui_saw "No disk" && ! grep -q CONTINUED "$T/out"'
 : > "$T/nodisks.off"; mv "$T/nodisks" "$T/nodisks.off"

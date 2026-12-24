@@ -516,7 +516,7 @@ ask_timezone() {
 }
 
 review() {
-  local choice rc pwtext mode
+  local choice rc pwtext mode oldmode
   while :; do
     pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
     rc=0
@@ -542,8 +542,9 @@ review() {
           one "One password for everything (simplest)" \
           separate "Separate passwords for login, admin and disk")" || rc=$?
         if [[ "$rc" == 0 && -n "$mode" ]]; then
+          oldmode="$PASSWORD_MODE"
           PASSWORD_MODE="$mode"
-          ask_passwords || true
+          ask_passwords || PASSWORD_MODE="$oldmode"   # backed out: nothing changed
         fi ;;
       install)
         if gq "Last check" --defaultno --yes-button "Erase and install" --no-button "Go back" --yesno -- "Everything on
@@ -628,7 +629,8 @@ finish_screen() {
     body="$(printf '%s\n' \
       'The base system is installed, but the Aegix desktop is not ready.' \
       '' \
-      'The details are in /root/barbs-errors.log on the new system.' \
+      'The details are in /root/aegix-install.log here, and in' \
+      '/root/barbs-errors.log on the new system.' \
       '' \
       'Press Enter to go to the command line.')"
   fi
@@ -686,8 +688,21 @@ then press Enter." 12 68 || true
   return 0
 }
 
+# box_term: the terminal type to draw a box that must STAY on screen. Outside
+# the Linux console (ssh, a terminal window), whiptail switches to an alternate
+# screen and the box vanishes the moment it is drawn; "ansi" has no such screen.
+box_term() { if [[ "${TERM:-}" == "linux" ]]; then echo linux; else echo ansi; fi; }
+
 stage_box() {
-  whiptail --backtitle "Aegix Linux installer" --title "Step $1 of $STAGE_TOTAL" --infobox -- "$2" 10 68 >&3 2>/dev/null || true
+  TERM="$(box_term)" whiptail --backtitle "Aegix Linux installer" --title "Step $1 of $STAGE_TOTAL" --infobox -- "$2" 10 68 >&3 2>/dev/null || true
+}
+
+# release_target: let go of the disk being installed to. Needed after a failed
+# attempt, or the next attempt fails at once because the disk is still in use.
+release_target() {
+  umount -R /mnt 2>/dev/null || true
+  cryptsetup close "${ROOT_MAPPER_NAME:-cryptroot}" 2>/dev/null || true
+  return 0
 }
 
 ticker_stop() {
@@ -740,12 +755,13 @@ install_exit() {
   exec 1>&3 2>&4
   QUIET=0
   (( rc != 0 )) || return 0
+  release_target
   whiptail --backtitle "Aegix Linux installer" --title "The install stopped" --msgbox -- \
 "It stopped during: ${CURRENT_STAGE:-getting ready}
 
 The last lines of the log:
 
-$(tail -n 5 "$INSTALL_NOTES" 2>/dev/null | cut -c1-68)
+$(sed 's/\x1b\[[0-9;]*m//g' "$INSTALL_NOTES" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 5 | cut -c1-68)
 
 The full log is $INSTALL_NOTES" 20 76 || true
   printf '\nThe install stopped during: %s\nTo read the log:  less %s\nTo start again:   sh install.sh\n' \
@@ -760,6 +776,9 @@ quiet_start() {
   exec >> "$INSTALL_NOTES" 2>&1
   QUIET=1
   trap install_exit EXIT
+  # Ctrl+C and friends must end through install_exit with a failure, not
+  # silently: bash would otherwise run the EXIT trap with a result of 0.
+  trap 'exit 130' INT TERM HUP
 }
 
 # quiet_stop: give the screen back (before the finish screen).
@@ -820,7 +839,7 @@ ensure_online
 
 # Install required tools not in base ISO
 if tui_available; then
-  whiptail --backtitle "Aegix Linux installer" --title "Aegix Linux" --infobox -- "Getting ready..." 7 40 || true
+  TERM="$(box_term)" whiptail --backtitle "Aegix Linux installer" --title "Aegix Linux" --infobox -- "Getting ready..." 7 40 || true
   pacman -Sy --noconfirm parted cryptsetup btrfs-progs >> "$INSTALL_NOTES" 2>&1 \
     || error_exit "Could not download the tools the installer needs. Details: $INSTALL_NOTES"
 else
@@ -887,11 +906,12 @@ fi
 
 quiet_start
 stage 1 "Preparing the disk"
+release_target
 
 ### -------------------------------
 ### download installation files
 ### -------------------------------
-# Use a known working directory so curl -LO lands files predictably
+# Use a known working directory so curl -LO --connect-timeout 10 --max-time 90 lands files predictably
 WORK_DIR="$(mktemp -d)"
 cd "$WORK_DIR"
 log "Gathering BARBS, program list, and backgrounds in ${WORK_DIR}..."
@@ -900,15 +920,15 @@ log "Gathering BARBS, program list, and backgrounds in ${WORK_DIR}..."
 if [[ -f /root/barbs.sh ]]; then
   cp /root/barbs.sh . && log "Using barbs.sh from ISO"
 else
-  curl -LO ${AEGIX_BASE_URL}/barbs.sh || warn "Failed to download barbs.sh (will skip desktop environment)"
+  curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/barbs.sh || warn "Failed to download barbs.sh (will skip desktop environment)"
 fi
 if [[ -f /root/aegix-programs.csv ]]; then
   cp /root/aegix-programs.csv . && log "Using aegix-programs.csv from ISO"
 else
-  curl -LO ${AEGIX_BASE_URL}/aegix-programs.csv || warn "Failed to download aegix-programs.csv"
+  curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/aegix-programs.csv || warn "Failed to download aegix-programs.csv"
 fi
-curl -L -o aegix-bg.jpg ${AEGIX_BASE_URL}/images/ndh_aurora_mason.jpg || warn "Failed to download desktop background"
-curl -LO ${AEGIX_BASE_URL}/images/mt-aso-penguin.png || warn "Failed to download GRUB background"
+curl -L --connect-timeout 10 --max-time 90 -o aegix-bg.jpg ${AEGIX_BASE_URL}/images/ndh_aurora_mason.jpg || warn "Failed to download desktop background"
+curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/images/mt-aso-penguin.png || warn "Failed to download GRUB background"
 
 ### -------------------------------
 ### partitioning (by boot mode)
@@ -1205,7 +1225,7 @@ grub-mkconfig -o /boot/grub/grub.cfg
 # Run BARBS if available
 if [[ -f /root/barbs.sh ]]; then
   log "Setting up your desktop. This is the longest part..."
-  bash /root/barbs.sh || log "The desktop setup stopped early. Details: /root/barbs-errors.log"
+  bash /root/barbs.sh </dev/null || log "The desktop setup stopped early. Details: /root/barbs-errors.log"
 else
   log "BARBS not found. Skipping desktop environment setup."
   log "You can download and run barbs.sh manually after rebooting."

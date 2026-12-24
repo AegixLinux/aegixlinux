@@ -38,7 +38,9 @@ ok "afterwards output is visible again"        'grep -qxF "back on screen" "$T/s
 p 'quiet_start; stage 2 "Installing the base system" tick; sleep 2.5; stage 3 "Configuring your system"; sleep 1.5; quiet_stop; echo done'
 ok "a long step shows that it is still working" 'tui_saw "Working for"'
 ok "the timer stops when the step ends"        '[ "$(grep -c "Working for" "$FAKE_TUI_LOG")" -le 3 ] && ! grep -A99 "Configuring your system" "$FAKE_TUI_LOG" | grep -q "Working for"'
-ok "no timer process is left behind"           '[ $rc = 0 ] && grep -qxF done "$T/screen"'
+ok "the run ends normally"                     '[ $rc = 0 ] && grep -qxF done "$T/screen"'
+p 'quiet_start; stage 2 "Installing the base system" tick; echo "$TICKER_PID" > "'"$T"'/tick.pid"; sleep 1.2; quiet_stop'
+ok "no timer process is left behind"           '[ -s "$T/tick.pid" ] && ! kill -0 "$(cat "$T/tick.pid")" 2>/dev/null'
 
 echo "when something fails"
 p 'quiet_start; stage 2 "Installing the base system" tick; echo "error: failed retrieving file core.db"; error_exit "Failed to install required packages"'
@@ -47,6 +49,23 @@ ok "a box says which step it stopped in"       'tui_saw "The install stopped" &&
 ok "it shows the last lines of the log"        'tui_saw "failed retrieving file core.db"'
 ok "it says where the full log is"             'tui_saw "'"$T/log"'"'
 ok "the terminal gets a pointer too"           'grep -q "less " "$T/screen"'
+p 'quiet_start; stage 2 "Installing the base system" tick; kill -INT $$; sleep 5; echo "not reached"'
+ok "Ctrl+C is not silent: the box appears"     'tui_saw "The install stopped" && tui_saw "Installing the base system" && [ $rc != 0 ] && ! grep -q "not reached" "$T/screen" "$T/log"'
+fake umount 'echo "umount $*" >> "$T/release.log"'; fake cryptsetup 'echo "cryptsetup $*" >> "$T/release.log"'
+: > "$T/release.log"; p 'ROOT_MAPPER_NAME=cryptroot; quiet_start; stage 1 "Preparing the disk"; false'
+ok "a failed install lets go of the disk, so a retry can work" 'grep -qxF "umount -R /mnt" "$T/release.log" && grep -qxF "cryptsetup close cryptroot" "$T/release.log"'
+: > "$T/release.log"; p 'ROOT_MAPPER_NAME=cryptroot; release_target; echo fine'
+ok "letting go is safe when nothing is held"   'grep -qxF fine "$T/screen" && grep -q "umount -R /mnt" "$T/release.log"'
+p 'printf "\033[1;31m[x] bad thing\033[0m\n\n\n" >> "'"$T"'/log.pre"; quiet_start; stage 1 "Preparing the disk"; printf "\n\033[1;31m[x] bad thing\033[0m\n\n"; false'
+ok "the failure box shows clean text"          'tui_saw "[x] bad thing" && ! grep -q "$(printf "\033")\[1;31m" "$FAKE_TUI_LOG"'
+fake whiptail-term 'true'
+cp "$FAKE_BIN/whiptail" "$T/whiptail.keep"
+printf '%s\n' '#!/bin/bash' 'echo "TERM=$TERM $*" >> "$FAKE_TUI_LOG"' 'exit 0' > "$FAKE_BIN/whiptail"
+PENV="TERM=xterm-256color" p 'quiet_start; stage 1 "Preparing the disk"; quiet_stop'
+ok "boxes stay visible on a terminal with an alternate screen" 'grep -q "^TERM=ansi .*Preparing the disk" "$FAKE_TUI_LOG"'
+PENV="TERM=linux" p 'quiet_start; stage 1 "Preparing the disk"; quiet_stop'
+ok "the Linux console keeps its own terminal type" 'grep -q "^TERM=linux .*Preparing the disk" "$FAKE_TUI_LOG"'
+cp "$T/whiptail.keep" "$FAKE_BIN/whiptail"
 p 'quiet_start; stage 1 "Preparing the disk"; quiet_stop; exit 0'
 ok "a normal exit shows no failure box"        '! tui_saw "The install stopped"'
 PENV="AEGIX_TUI_FORCE=0" p 'quiet_start; stage 1 "Preparing the disk"; echo "plain output"; quiet_stop'
@@ -96,10 +115,13 @@ ok "and still says what will happen"           'tui_saw "It erases one whole dis
 
 echo "wired into install.sh"
 ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }
-ok "output is hidden only after the questions" '[ "$(ln "^quiet_start\$")" -gt "$(ln "^USE_LUKS=y")" ]'
+ok "output is hidden only after the questions" '[ "$(ln "^quiet_start\$")" -gt "$(ln "prompt_password LUKS_PASS")" ] && [ "$(ln "^quiet_start\$")" -gt "$(grep -n "^  guided_questions\$" "$INSTALL" | tail -n 1 | cut -d: -f1)" ]'
 ok "four steps in order"                       '[ "$(ln "^stage 1 ")" -lt "$(ln "^stage 2 ")" ] && [ "$(ln "^stage 2 ")" -lt "$(ln "^basestrap /mnt")" ] && [ "$(ln "^basestrap /mnt")" -lt "$(ln "^stage 3 ")" ] && [ "$(ln "^stage 3 ")" -lt "$(ln "^artix-chroot /mnt")" ]'
 ok "the screen is restored before the finish screen" '[ "$(ln "^quiet_stop\$")" -lt "$(ln "^finish_screen \"\$DESKTOP_STATE\"")" ]'
 ok "the battery is checked before the questions" '[ "$(ln "^battery_warning\$")" -lt "$(ln "^USE_LUKS=y")" ]'
+ok "the disk is released before it is prepared" '[ "$(ln "^release_target\$")" -gt "$(ln "^stage 1 ")" ] && [ "$(ln "^release_target\$")" -lt "$(ln "parted -s -a optimal")" ]'
+ok "downloads cannot hang the first step"      '! grep -E "^ *curl -L" "$INSTALL" | grep -vq -- "--max-time"'
+ok "the desktop stage cannot swallow the script" 'grep -q "bash /root/barbs.sh </dev/null" "$INSTALL"'
 ok "the log is kept on the new system"         'grep -q "/mnt/var/log/aegix-install.log" "$INSTALL"'
 ok "files parse"                               'bash -n "$INSTALL" && bash -n "$BARBS" && bash -n "$START"'
 finish
