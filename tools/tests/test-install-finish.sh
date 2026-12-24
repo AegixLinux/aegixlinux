@@ -41,7 +41,7 @@ ok "failed extras are mentioned"           'tui_saw "Some extra programs could n
 ok "and it still powers off"               '[ -s "$T/poweroff.log" ]'
 
 fin AUTOLOGIN=yes -- 'finish_screen ok 0 timothy'
-ok "with the desktop opening by itself, it does not say you log in" 'tui_saw "then your desktop opens" && tui_saw "Your username is: timothy" && ! tui_saw "you log in as"'
+ok "with the desktop opening by itself, it does not say you log in" 'tui_saw "your desktop opens. Your username is: timothy" && ! tui_saw "you log in as"'
 fin AUTOLOGIN=no -- 'finish_screen ok 0 timothy'
 ok "when a login is asked for, it says so"  'tui_saw "you log in as: timothy"'
 
@@ -84,7 +84,7 @@ env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_WIFI_SETTLE=0 AEGIX_INSTALL_N
 rc=$?
 ok "runs to the end"                       '[ $rc = 0 ] && grep -qxF "demo: would power off" "$T/out"'
 ok "shows keyboard, Wi-Fi and finish"      'tui_saw "Choose your keyboard layout" && tui_saw "Choose your Wi-Fi network" && tui_saw "Aegix Linux is installed!"'
-ok "shows the guided questions and the review" 'tui_saw "Where to install" && tui_saw "Ready to install" && tui_saw "you log in as: sam"'
+ok "shows the guided questions and the review" 'tui_saw "Where to install" && tui_saw "Ready to install" && tui_saw "Your username is: sam"'
 ok "touches no disk or package command"    '[ ! -s "$T/danger.log" ]'
 ok "does not power off"                    '[ ! -s "$T/poweroff.log" ]'
 
