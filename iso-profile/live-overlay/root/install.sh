@@ -267,6 +267,28 @@ if [[ "${1:-}" == "--demo" ]]; then
   exit 0
 fi
 
+### >>> keyring helpers (tested by tools/tests/test-install-keyring.sh)
+# enable_keyring_login [PAM_DIR] [MODULE]: have the text login create and
+# unlock the GNOME keyring with the login password. Without this, the first
+# program that saves a secret (the browser, usually) pops up "Choose password
+# for new keyring" on every fresh install. The lines are "optional": a login
+# never fails because of the keyring. xprofile then connects the desktop
+# session to the keyring that login started.
+enable_keyring_login() {
+  local dir="${1:-/etc/pam.d}" module="${2:-/usr/lib/security/pam_gnome_keyring.so}"
+  [[ -f "$module" && -f "$dir/login" ]] || return 0
+  if ! grep -q 'pam_gnome_keyring' "$dir/login"; then
+    printf '%s\n' \
+      'auth       optional     pam_gnome_keyring.so' \
+      'session    optional     pam_gnome_keyring.so auto_start' >> "$dir/login"
+  fi
+  if [[ -f "$dir/passwd" ]] && ! grep -q 'pam_gnome_keyring' "$dir/passwd"; then
+    printf '%s\n' 'password	optional	pam_gnome_keyring.so' >> "$dir/passwd"
+  fi
+  return 0
+}
+### <<< keyring helpers
+
 ### -------------------------------
 ### sanity checks (live ISO env)
 ### -------------------------------
@@ -620,6 +642,7 @@ set -euo pipefail
 log() { printf "\n\033[1;32m[chroot] %s\033[0m\n" "\$*"; }
 $(declare -f install_uefi_boot)
 $(declare -f xorg_keyboard_conf)
+$(declare -f enable_keyring_login)
 
 # shell variables passed through env from outer script
 : "\${HOSTNAME:?}" "\${NEWUSER:?}" "\${USERPASS:?}" "\${ROOTPASS:?}" "\${HOST_TZ:?}" "\${LOCALE:?}" "\${KEYMAP:?}" "\${FS_TYPE:?}" "\${USE_LUKS:?}" "\${ROOT_MAPPER_NAME:?}" "\${ROOT_UUID:?}" "\${ESP_UUID:?}" "\${BOOTLABEL:?}" "\${BOOT_MODE:?}"
@@ -733,6 +756,9 @@ else
   log "BARBS not found. Skipping desktop environment setup."
   log "You can download and run barbs.sh manually after rebooting."
 fi
+
+# The desktop stage installed gnome-keyring: unlock it at login.
+enable_keyring_login
 
 log "Done inside chroot."
 CHROOT_EOF

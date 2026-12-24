@@ -12,6 +12,12 @@
 [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-update-activation-environment >/dev/null 2>&1 &&
 	dbus-update-activation-environment DISPLAY XAUTHORITY
 
+# Connect this session to the keyring that login unlocked (see the pam lines
+# install.sh adds), so programs can save secrets without a password prompt.
+# Secrets only: the ssh agent is set up in the shell profile.
+command -v gnome-keyring-daemon >/dev/null 2>&1 &&
+	gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1
+
 # Create the XDG user directories declared in ~/.config/user-dirs.dirs
 # (Downloads, Documents, ...). Idempotent; entries mapped to $HOME itself
 # create nothing. Tools like xdg-open, lf, and the download watcher rely
