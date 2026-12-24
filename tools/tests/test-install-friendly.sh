@@ -49,10 +49,11 @@ ok "a box says which step it stopped in"       'tui_saw "The install stopped" &&
 ok "it shows the last lines of the log"        'tui_saw "failed retrieving file core.db"'
 ok "it says where the full log is"             'tui_saw "'"$T/log"'"'
 ok "the terminal gets a pointer too"           'grep -q "less " "$T/screen"'
-# bash runs a signal trap once the command in the foreground ends, so keep that
-# command short: a long one made this case time out when every test ran at once.
-p 'quiet_start; stage 2 "Installing the base system" tick; kill -INT $$; sleep 1; echo "not reached"'
-ok "Ctrl+C is not silent: the box appears"     'tui_saw "The install stopped" && tui_saw "Installing the base system" && [ $rc != 0 ] && ! grep -q "not reached" "$T/screen" "$T/log"'
+# Ctrl+C, a closed terminal and a kill all go through the same trap line. The
+# test sends TERM, not INT: a shell started in the background (as when all the
+# tests run at once) has INT ignored, and an ignored signal cannot be trapped.
+p 'quiet_start; stage 2 "Installing the base system" tick; kill -TERM $$; sleep 1; echo "not reached"'
+ok "an interrupted install is not silent: the box appears"     'tui_saw "The install stopped" && tui_saw "Installing the base system" && [ $rc != 0 ] && ! grep -q "not reached" "$T/screen" "$T/log"'
 fake umount 'echo "umount $*" >> "$T/release.log"'; fake cryptsetup 'echo "cryptsetup $*" >> "$T/release.log"'
 : > "$T/release.log"; p 'ROOT_MAPPER_NAME=cryptroot; quiet_start; stage 1 "Preparing the disk"; false'
 ok "a failed install lets go of the disk, so a retry can work" 'grep -qxF "umount -R /mnt" "$T/release.log" && grep -qxF "cryptsetup close cryptroot" "$T/release.log"'
@@ -115,6 +116,7 @@ env PATH="$FAKE_BIN:$PATH" AEGIX_WELCOME="$FAKE_BIN/fake-welcome" AEGIX_KEYRING=
 ok "the Welcome box carries the Aegix logo"    'tui_saw "/_/   \\_\\_____\\____|___|/_/\\_\\" && tui_saw "L I N U X"'
 ok "and still says what will happen"           'tui_saw "It erases one whole disk"'
 
+ok "Ctrl+C, hang-up and kill share that trap"   'grep -q "trap .exit 130. INT TERM HUP" "$INSTALL"'
 echo "wired into install.sh"
 ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }
 ok "output is hidden only after the questions" '[ "$(ln "^quiet_start\$")" -gt "$(ln "prompt_password LUKS_PASS")" ] && [ "$(ln "^quiet_start\$")" -gt "$(grep -n "^  guided_questions\$" "$INSTALL" | tail -n 1 | cut -d: -f1)" ]'
