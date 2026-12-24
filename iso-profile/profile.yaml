@@ -36,6 +36,7 @@ rootfs:
     - nnn
     - pcmanfm
     - gvfs
+    - yad
     - ueberzug
     - pipewire
     - wireplumber

@@ -55,6 +55,13 @@ calendar_toggle() {
                 : > "$pidfile"
                 return 0
         fi
+        # Without the calendar program, say so: a click that does nothing
+        # looks like a broken desktop.
+        if ! command -v yad >/dev/null 2>&1; then
+                command -v notify-send >/dev/null 2>&1 &&
+                        notify-send "Calendar" "The calendar needs the yad package: sudo pacman -S yad"
+                return 0
+        fi
         css=$(calendar_css)
         # Output goes nowhere: the status bar reads this script's stdout.
         yad --calendar --title="Calendar" --undecorated --fixed \

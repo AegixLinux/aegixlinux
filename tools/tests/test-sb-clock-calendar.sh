@@ -49,6 +49,16 @@ ok "never kills a program that is not the calendar" 'kill -0 "$other" 2>/dev/nul
 ok "and opens the calendar instead"            '[ "$(wc -l < "$T/yad.log")" = 4 ]'
 kill "$other" "$(pid)" 2>/dev/null
 
+echo "when the calendar program is missing"
+fake notify-send 'echo "$*" >> "$T/notify.log"'
+mkdir -p "$T/noyad"; for c in sh cat sed head printf id timeout; do ln -sf "$(command -v $c)" "$T/noyad/$c"; done; ln -sf "$FAKE_BIN/notify-send" "$T/noyad/notify-send"
+: > "$T/notify.log"; : > "$T/run/aegix-calendar.pid"
+PATH="$T/noyad" XDG_RUNTIME_DIR="$T/run" XDG_CACHE_HOME="$T/run" timeout 5 sh -c "$block
+calendar_toggle" < /dev/null > "$T/out" 2>&1; rc=$?
+ok "a click says why nothing opened"           'grep -q "yad" "$T/notify.log" && [ $rc = 0 ]'
+ok "and records no calendar as running"        '[ ! -s "$T/run/aegix-calendar.pid" ]'
+ok "the package list ships the calendar program" 'grep -qE "^[a-z,]*rootfs[a-z,]*	yad	" "$HERE/../../sync/packages.manifest" && grep -q "^,yad," "$HERE/../../iso-profile/live-overlay/root/aegix-programs.csv" && grep -qE "^ +- yad\$" "$HERE/../../iso-profile/profile.yaml"'
+
 echo "wired in"
 ok "left click uses it"                        'grep -qE "^\s*1\).*calendar_toggle" "$CLOCK"'
 ok "old self-closing popup is gone"            '! grep -q -- "--close-on-unfocus" "$CLOCK"'
