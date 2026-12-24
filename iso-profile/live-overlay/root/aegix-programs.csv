@@ -24,6 +24,7 @@
 ,pcmanfm,"alternative gui file manager"
 ,gvfs,"gives the file manager a working trash and removable drive mounts"
 ,yad,"draws the calendar that opens when you click the date in the bar"
+,screenkey,"shows the keys you press on screen (Super + Scroll Lock)"
 ,ueberzug,"enables previews in the lf file manager"
 ,pipewire,"is the modern audio/video server"
 ,wireplumber,"is a nice audio system"
