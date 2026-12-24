@@ -25,6 +25,7 @@ barbs,rootfs	vim	"is the classic text editor"
 rootfs	nnn
 barbs,rootfs	pcmanfm	"alternative gui file manager"
 barbs,rootfs	gvfs	"gives the file manager a working trash and removable drive mounts"
+barbs,rootfs	yad	"draws the calendar that opens when you click the date in the bar"
 barbs,rootfs	ueberzug	"enables previews in the lf file manager"
 barbs,rootfs	pipewire	"is the modern audio/video server"
 barbs,rootfs	wireplumber	"is a nice audio system"
@@ -316,7 +317,6 @@ never	xorg-xkill
 never	xorg-xmodmap
 never	xorg-xrefresh
 never	xorg-xwayland
-never	yad
 never	yay
 never	zbar
 never	zip
