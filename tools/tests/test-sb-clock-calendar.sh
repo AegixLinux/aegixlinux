@@ -31,9 +31,8 @@ ok "first click opens the calendar"            'alive && [ "$(wc -l < "$T/yad.lo
 ok "the click returns at once"                 '[ $rc = 0 ]'
 ok "it does not close when focus leaves"       '! grep -q -- "--close-on-unfocus" "$T/yad.log"'
 ok "it has a Close button"                     'grep -q -- "--button=Close" "$T/yad.log"'
-ok "it opens where the pointer is"             'grep -q -- "--mouse" "$T/yad.log"'
 ok "nothing is printed into the status bar"    '[ ! -s "$T/out" ]'
-ok "it is moved under the date that was clicked" 'grep -qxF "windowmove 4242 780 26" "$T/move.log"'
+ok "it stays where it opens: nothing moves it"  '[ ! -s "$T/move.log" ] && ! grep -q -- "--mouse" "$T/yad.log"'
 first="$(pid)"; click
 ok "second click closes it"                    '! kill -0 "$first" 2>/dev/null'
 ok "and does not open another"                 '[ "$(wc -l < "$T/yad.log")" = 1 ]'

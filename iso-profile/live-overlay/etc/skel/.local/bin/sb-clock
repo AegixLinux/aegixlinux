@@ -19,8 +19,8 @@ case "$clock" in
 esac
 
 # >>> calendar
-# calendar_toggle: open the calendar under the pointer, or close it if it is
-# open. It stays open while you use other windows, so you can page through
+# calendar_toggle: open the calendar in the middle of the screen (where dwm
+# puts new floating windows), or close it if it is open. It stays open while you use other windows, so you can page through
 # months. To dismiss it: click the date again, press Escape, or use Close.
 calendar_toggle() {
         pidfile="${XDG_RUNTIME_DIR:-/tmp}/aegix-calendar.pid"
@@ -32,19 +32,9 @@ calendar_toggle() {
                 return 0
         fi
         # Output goes nowhere: the status bar reads this script's stdout.
-        yad --calendar --title="Calendar" --undecorated --fixed --mouse \
+        yad --calendar --title="Calendar" --undecorated --fixed \
             --on-top --skip-taskbar --button="Close:0" >/dev/null 2>&1 &
-        calpid=$!
-        echo "$calpid" > "$pidfile"
-        # dwm centres new floating windows. Move this one to just under the
-        # pointer, which is on the date that was clicked.
-        if command -v xdotool >/dev/null 2>&1; then
-                eval "$(xdotool getmouselocation --shell 2>/dev/null)"
-                (
-                        win=$(timeout 3 xdotool search --sync --all --pid "$calpid" --name '^Calendar$' | head -n 1)
-                        [ -n "$win" ] && xdotool windowmove "$win" "$(( ${X:-0} > 120 ? ${X:-0} - 120 : 0 ))" "$(( ${Y:-0} + 16 ))"
-                ) >/dev/null 2>&1 &
-        fi
+        echo $! > "$pidfile"
 }
 # <<< calendar
 
