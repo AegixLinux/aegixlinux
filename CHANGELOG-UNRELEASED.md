@@ -18,3 +18,4 @@ The contract:
 - **No more keyring popup**: on a fresh install, the first program that saved a secret (usually the browser) asked you to "Choose password for new keyring". The keyring is now created and unlocked with your login password when you log in.
 - **Brave starts dark**: programs that ask the desktop whether you prefer dark (Brave, newer GTK programs) were told "no preference" on a fresh install and came up light. The desktop now says "prefer dark" until you choose otherwise.
 - **Notifications keep their size**: with the NVIDIA driver on the new X server, notifications could come up three times too big after login. They now size themselves from the same setting as everything else.
+- **A slip at the disk question no longer ends the install**: pressing Enter, a typo, or typing `yes` in lowercase used to stop the installer. It now asks again, and says nothing was erased. It also refuses a partition name where a whole disk is needed.

@@ -372,6 +372,32 @@ BOOTLABEL=${BOOTLABEL:-Aegix}
 ROOT_MAPPER_NAME=${ROOT_MAPPER_NAME:-cryptroot}
 AEGIX_BASE_URL="https://aegixlinux.org"
 
+### >>> disk prompt helper (tested by tools/tests/test-install-prompts.sh)
+# choose_disk VAR DISK...: ask which of the listed disks to erase, and for a
+# typed YES. A slip (Enter alone, a typo, a partition name, "yes") asks again:
+# nothing is erased and the installer does not quit. Only end of input stops it.
+choose_disk() {
+  local __var="$1" __name __really __d __ok; shift
+  while :; do
+    IFS= read -rp "Enter target disk (e.g., /dev/nvme0n1): " __name \
+      || { printf '\nNo input, aborting. Nothing was erased.\n' >&2; exit 1; }
+    __name="${__name#"${__name%%[![:space:]]*}"}"; __name="${__name%"${__name##*[![:space:]]}"}"
+    __ok=0
+    for __d in "$@"; do [[ "$__d" == "$__name" ]] && __ok=1; done
+    if (( ! __ok )); then
+      echo "Type one of the disk names listed above, exactly, for example: $1" >&2
+      continue
+    fi
+    warn "THIS WILL WIPE $__name completely."
+    IFS= read -rp "Type YES in capitals to confirm, or press Enter to choose again: " __really \
+      || { printf '\nNo input, aborting. Nothing was erased.\n' >&2; exit 1; }
+    [[ "$__really" == "YES" ]] && break
+    echo "Nothing was erased." >&2
+  done
+  printf -v "$__var" '%s' "$__name"
+}
+### <<< disk prompt helper
+
 ### -------------------------------
 ### pick target disk
 ### -------------------------------
@@ -380,12 +406,8 @@ mapfile -t DEV_CHOICES < <(lsblk -dpno NAME,SIZE,MODEL | grep -E "/dev/(nvme|sd|
 (( ${#DEV_CHOICES[@]} )) || error_exit "No suitable disks found."
 
 printf "\nAvailable disks:\n"; printf "  %s\n" "${DEV_CHOICES[@]}"; printf "\n"
-read -rp "Enter target disk (e.g., /dev/nvme0n1): " selected_device
-[[ -b "$selected_device" ]] || error_exit "Not a block device: $selected_device"
-
-warn "THIS WILL WIPE $selected_device completely."
-read -rp "Type YES to confirm: " really
-[[ "$really" == "YES" ]] || error_exit "Aborted."
+mapfile -t DEV_NAMES < <(printf '%s\n' "${DEV_CHOICES[@]}" | awk '{print $1}')
+choose_disk selected_device "${DEV_NAMES[@]}"
 
 ### -------------------------------
 ### basic questions

@@ -27,6 +27,15 @@ if [[ -z "$helpers" ]]; then
     finish
 fi
 pass "install.sh has the prompt helpers block"
+disk="$(awk '/^### >>> disk prompt helper/,/^### <<< disk prompt helper/' "$INSTALL")"
+if [[ -z "$disk" ]]; then
+    fail "install.sh has a '### >>> disk prompt helper' block"
+    finish
+fi
+pass "install.sh has the disk prompt helper block"
+helpers="warn() { echo \"\$*\" >&2; }
+$disk
+$helpers"
 
 # run <stdin> <command...>: run a helper call with stdin, print the variable
 # it set (named by the last word of the command's first arg), or FAILED.
@@ -61,5 +70,17 @@ assert_eq "MyBox"        "$(run 'MyBox\n'                      "prompt_hostname 
 assert_eq "box1"         "$(run 'my box\nbox_1\n-box\nbox-\nbox.local\nbox1\n' "prompt_hostname OUT aegix")" "rejects spaces, underscores, edge hyphens, dots"
 assert_eq "okhost"       "$(run "$(printf 'h%.0s' {1..64})\nokhost\n" "prompt_hostname OUT aegix")" "rejects labels over 63 chars"
 assert_eq "FAILED"       "$(run 'bad host\n'                   "prompt_hostname OUT aegix")" "end of input does not loop forever"
+
+echo "choose_disk"
+D="/dev/sda /dev/nvme0n1"
+assert_eq "/dev/nvme0n1" "$(run '/dev/nvme0n1\nYES\n'                 "choose_disk OUT $D")" "accepts a listed disk and YES"
+assert_eq "/dev/nvme0n1" "$(run '\n/dev/nvme0n1\nYES\n'               "choose_disk OUT $D")" "Enter alone asks again, does not quit"
+assert_eq "/dev/sda"     "$(run 'sda\n/dev/sdb\n/dev/sda\nYES\n'      "choose_disk OUT $D")" "rejects names that are not in the list"
+assert_eq "/dev/nvme0n1" "$(run '/dev/nvme0n1p1\n/dev/nvme0n1\nYES\n'  "choose_disk OUT $D")" "rejects a partition of a listed disk"
+assert_eq "/dev/sda"     "$(run '  /dev/sda \nYES\n'                   "choose_disk OUT $D")" "ignores spaces around the name"
+assert_eq "/dev/sda"     "$(run '/dev/sda\nyes\n/dev/sda\nYES\n'      "choose_disk OUT $D")" "lowercase yes does not erase, asks again"
+assert_eq "/dev/nvme0n1" "$(run '/dev/sda\n\n/dev/nvme0n1\nYES\n'     "choose_disk OUT $D")" "Enter at the confirmation lets you pick another disk"
+assert_eq "FAILED"       "$(run '/dev/sda\n'                           "choose_disk OUT $D")" "end of input at the confirmation erases nothing"
+assert_eq "FAILED"       "$(run '\n\n'                                 "choose_disk OUT $D")" "end of input does not loop forever"
 
 finish
