@@ -40,6 +40,11 @@ fin -- 'finish_screen ok 3 timothy'
 ok "failed extras are mentioned"           'tui_saw "Some extra programs could not be installed." && tui_saw "/root/barbs-errors.log"'
 ok "and it still powers off"               '[ -s "$T/poweroff.log" ]'
 
+fin AUTOLOGIN=yes -- 'finish_screen ok 0 timothy'
+ok "with the desktop opening by itself, it does not say you log in" 'tui_saw "then your desktop opens" && tui_saw "Your username is: timothy" && ! tui_saw "you log in as"'
+fin AUTOLOGIN=no -- 'finish_screen ok 0 timothy'
+ok "when a login is asked for, it says so"  'tui_saw "you log in as: timothy"'
+
 echo "desktop not ready"
 fin -- 'finish_screen incomplete 0 timothy'
 ok "says the desktop setup did not finish" 'tui_saw "The desktop setup did not finish" && tui_saw "The base system is installed, but the Aegix desktop is not ready."'

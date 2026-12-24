@@ -653,6 +653,8 @@ read_desktop_status() {
 # Returns 1 when the desktop is not usable (and then does not power off).
 finish_screen() {
   local state="$1" failed="${2:-0}" user="$3" title body
+  local after="you log in as: $user"
+  if [[ "${AUTOLOGIN:-no}" == "yes" ]]; then after="your desktop opens. Your username is: $user"; fi
   if [[ "$state" == "ok" ]]; then
     title="Aegix Linux is installed!"
     body="$(printf '%s\n' \
@@ -661,7 +663,7 @@ finish_screen() {
       '3. Turn it back on and enjoy your new system.' \
       '' \
       'First it will ask for your disk password, then' \
-      "you log in as: $user" \
+      "$after" \
       '' \
       'Three keys to try first (Super is the Windows key):' \
       '  Super + Enter   open a terminal' \
