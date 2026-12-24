@@ -28,10 +28,10 @@ PROBE_URLS="${AEGIX_WIFI_PROBE_URLS:-http://ping.archlinux.org/nm-check.txt http
 TITLE="Aegix Linux"
 
 # Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
-# background, magenta borders, cyan titles and highlights. Keep this line the
+# background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
 # same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
 # others: docs/installer-palette.html in the AEGIX_AGENTIC notebook.
-export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=brightmagenta,black title=brightcyan,black textbox=lightgray,black listbox=lightgray,black actsellistbox=black,cyan button=black,cyan compactbutton=cyan,black entry=white,blue shadow=gray,black}"
+export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=magenta,black title=brightcyan,black textbox=lightgray,black listbox=gray,black actsellistbox=yellow,brown button=yellow,brown compactbutton=cyan,black entry=white,blue shadow=gray,black}"
 
 # ---- dialogs --------------------------------------------------------------
 # whiptail draws on stdout and answers on stderr; swap them so $(...) gets

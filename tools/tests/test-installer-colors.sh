@@ -6,7 +6,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LO="$HERE/../../iso-profile/live-overlay"
 . "$HERE/lib/fake-tui.sh"
-WANT='root=lightgray,black window=lightgray,black border=brightmagenta,black title=brightcyan,black textbox=lightgray,black listbox=lightgray,black actsellistbox=black,cyan button=black,cyan compactbutton=cyan,black entry=white,blue shadow=gray,black'
+WANT='root=lightgray,black window=lightgray,black border=magenta,black title=brightcyan,black textbox=lightgray,black listbox=gray,black actsellistbox=yellow,brown button=yellow,brown compactbutton=cyan,black entry=white,blue shadow=gray,black'
 FILES="root/install.sh root/aegix-wifi usr/local/bin/aegix-live-start"
 
 echo "installer palette"
