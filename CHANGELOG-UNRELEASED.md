@@ -16,3 +16,4 @@ The contract:
 
 - **A friendlier install**: the live USB opens with a Welcome box, and Start runs the installer. It asks for your keyboard layout first, so passwords are typed correctly. With no cable it lists nearby Wi-Fi networks to pick from (`sh aegix-wifi` does the same by hand), and the installed system remembers the network. The install ends on a clear screen: press Enter to turn the computer off, unplug the USB stick, turn it back on.
 - **No more keyring popup**: on a fresh install, the first program that saved a secret (usually the browser) asked you to "Choose password for new keyring". The keyring is now created and unlocked with your login password when you log in.
+- **Brave starts dark**: programs that ask the desktop whether you prefer dark (Brave, newer GTK programs) were told "no preference" on a fresh install and came up light. The desktop now says "prefer dark" until you choose otherwise.

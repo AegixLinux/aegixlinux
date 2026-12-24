@@ -18,6 +18,17 @@
 command -v gnome-keyring-daemon >/dev/null 2>&1 &&
 	gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1
 
+# >>> dark preference
+# Programs that ask the desktop for its colour scheme (Brave, GTK4 programs)
+# get "prefer dark", matching the dark GTK theme. Only when you have never
+# chosen: set it to light or default yourself and it stays that way.
+#   gsettings set org.gnome.desktop.interface color-scheme prefer-light
+if command -v dconf >/dev/null 2>&1 &&
+	[ -z "$(dconf read /org/gnome/desktop/interface/color-scheme 2>/dev/null)" ]; then
+	dconf write /org/gnome/desktop/interface/color-scheme "'prefer-dark'" 2>/dev/null
+fi
+# <<< dark preference
+
 # Create the XDG user directories declared in ~/.config/user-dirs.dirs
 # (Downloads, Documents, ...). Idempotent; entries mapped to $HOME itself
 # create nothing. Tools like xdg-open, lf, and the download watcher rely
