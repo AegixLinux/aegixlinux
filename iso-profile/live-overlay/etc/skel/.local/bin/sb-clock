@@ -18,12 +18,38 @@ case "$clock" in
         "12") icon="🕛" ;;
 esac
 
+# >>> calendar
+# calendar_toggle: open the calendar under the pointer, or close it if it is
+# open. It stays open while you use other windows, so you can page through
+# months. To dismiss it: click the date again, press Escape, or use Close.
+calendar_toggle() {
+        pidfile="${XDG_RUNTIME_DIR:-/tmp}/aegix-calendar.pid"
+        pid=$(cat "$pidfile" 2>/dev/null)
+        # Only ever stop a process that is still the calendar.
+        if [ -n "$pid" ] && [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = yad ]; then
+                kill "$pid"
+                : > "$pidfile"
+                return 0
+        fi
+        # Output goes nowhere: the status bar reads this script's stdout.
+        yad --calendar --title="Calendar" --undecorated --fixed --mouse \
+            --on-top --skip-taskbar --button="Close:0" >/dev/null 2>&1 &
+        calpid=$!
+        echo "$calpid" > "$pidfile"
+        # dwm centres new floating windows. Move this one to just under the
+        # pointer, which is on the date that was clicked.
+        if command -v xdotool >/dev/null 2>&1; then
+                eval "$(xdotool getmouselocation --shell 2>/dev/null)"
+                (
+                        win=$(timeout 3 xdotool search --sync --all --pid "$calpid" --name '^Calendar$' | head -n 1)
+                        [ -n "$win" ] && xdotool windowmove "$win" "$(( ${X:-0} > 120 ? ${X:-0} - 120 : 0 ))" "$(( ${Y:-0} + 16 ))"
+                ) >/dev/null 2>&1 &
+        fi
+}
+# <<< calendar
+
 case $BLOCK_BUTTON in
-        1) # Left click - popup calendar
-           yad --calendar --undecorated --fixed --close-on-unfocus \
-               --no-buttons --title="Calendar" \
-               --geometry=250x200+100+30 2>/dev/null &
-           ;;
+        1) calendar_toggle ;;   # Left click: calendar (click again to close)
         2) # Middle click - show current timezone
            tz=$(readlink /etc/localtime | sed 's|/usr/share/zoneinfo/||')
            notify-send "🌍 Current Timezone" "$tz\n\nLocal: $(date '+%H:%M %Z')\nUTC: $(date -u '+%H:%M UTC')"
