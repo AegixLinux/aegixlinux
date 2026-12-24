@@ -49,6 +49,14 @@ export XCURSOR_THEME=capitaine-cursors
 export XCURSOR_SIZE=20
 # brightnessctl set 100% &
 
+# >>> fresh dunst
+# A notification sent earlier in login (a display hotplug message, say) starts
+# dunst before Xft.dpi is set above. That copy sizes itself from the raw
+# screen DPI and can draw notifications several times too big. Stop it: the
+# one started below, or on the next notification, reads the right DPI.
+pkill -u "$(id -u)" -x dunst 2>/dev/null
+# <<< fresh dunst
+
 autostart="mpd xcompmgr dunst unclutter pipewire wireplumber"
 
 for program in $autostart; do
