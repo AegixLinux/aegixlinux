@@ -78,8 +78,8 @@ ship	.local/bin/wifimenu
 ship	.local/bin/snippets-menu
 ship	.local/bin/special-char-menu
 ship	.local/bin/sysact
-ship	.local/bin/td-toggle
-ship	.local/bin/torwrap
+never	.local/bin/td-toggle
+never	.local/bin/torwrap
 ship	.local/bin/tutorialvids
 ship	.local/bin/unmounter
 ship	.local/bin/dmenu-tz-switcher
@@ -120,7 +120,7 @@ ship	.local/bin/gpg-parser
 ship	.local/bin/otp
 never	.local/bin/pacific-time
 ship	.local/bin/passgen
-ship	.local/bin/peertubetorrent
+never	.local/bin/peertubetorrent
 never	.local/bin/ploop
 ship	.local/bin/podentr
 ship	.local/bin/pomodoro
@@ -143,7 +143,7 @@ ship	.local/bin/stt
 ship	.local/bin/tag
 ship	.local/bin/theotokos
 ship	.local/bin/timer
-ship	.local/bin/transadd
+never	.local/bin/transadd
 ship	.local/bin/unix
 ship	.local/bin/vidgrid
 ship	.local/bin/aegix-appimage
@@ -188,7 +188,7 @@ ship	.local/bin/sb-mailbox
 ship	.local/bin/sb-mpdup
 ship	.local/bin/sb-music
 ship	.local/bin/sb-tasks
-ship	.local/bin/sb-torrent
+never	.local/bin/sb-torrent
 ship	.local/bin/sb-price
 ship	.local/bin/sb-menu
 never	.local/bin/rofi-emoji

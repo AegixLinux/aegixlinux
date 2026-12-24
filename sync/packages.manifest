@@ -26,6 +26,7 @@ rootfs	nnn
 barbs,rootfs	pcmanfm	"alternative gui file manager"
 barbs,rootfs	gvfs	"gives the file manager a working trash and removable drive mounts"
 barbs,rootfs	yad	"draws the calendar that opens when you click the date in the bar"
+barbs	screenkey	"shows the keys you press on screen (Super + Scroll Lock)"
 barbs,rootfs	ueberzug	"enables previews in the lf file manager"
 barbs,rootfs	pipewire	"is the modern audio/video server"
 barbs,rootfs	wireplumber	"is a nice audio system"
