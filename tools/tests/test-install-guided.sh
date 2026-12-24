@@ -122,6 +122,22 @@ tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berl
 g "guided_questions; $SHOW"
 ok "Escape on the summary goes back one step"  'grep -q "TZ=Europe/Paris" "$T/out"'
 
+echo "starting up: straight to the desktop, or log in"
+SHOWA='echo "AUTO=$AUTOLOGIN"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '0|' '0|'
+g "guided_questions; $SHOWA"
+ok "by default the desktop opens by itself"    'grep -qxF "AUTO=yes" "$T/out" && tui_saw "Starting up    disk password, then your desktop"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '1|' '0|startup' '0|no' '0|' '0|'
+g "guided_questions; $SHOWA"
+ok "it can be set to ask for the password"     'grep -qxF "AUTO=no" "$T/out" && tui_saw "Starting up    disk password, then log in"'
+ok "the choice is explained without jargon"    'tui_saw "Every time you turn the computer on" && ! grep -qiE "autologin|auto-login|getty|tty" "$FAKE_TUI_LOG"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '1|' '0|password' '0|separate' '0|u1' '0|u1' '0|r1' '0|r1' '0|d1' '0|d1' '0|' '0|'
+g "guided_questions; $SHOWA"
+ok "separate passwords switch it to logging in" 'grep -qxF "AUTO=no" "$T/out"'
+tui_script '0|/dev/nvme0n1' '0|timothy' '0|a1' '0|a1' '0|p50' '0|Europe' '0|Berlin' '1|' '0|startup' '255|' '0|' '0|'
+g "guided_questions; $SHOWA"
+ok "backing out of the question changes nothing" 'grep -qxF "AUTO=yes" "$T/out"'
+
 echo "never stuck, never silent"
 tui_script; g "guided_questions; echo CONTINUED"
 ok "end of input stops with a message, nothing chosen" '[ $rc != 0 ] && [ $rc != 124 ] && ! grep -q CONTINUED "$T/out" && grep -qF "sh install.sh" "$T/out"'

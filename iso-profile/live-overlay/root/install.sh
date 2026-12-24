@@ -355,6 +355,8 @@ prompt_password() {
 # install". Back (or Escape) always returns to the step before.
 ZONEINFO_DIR="${AEGIX_ZONEINFO:-/usr/share/zoneinfo}"
 PASSWORD_MODE=one
+# yes: after the disk password, go straight to the desktop. no: ask to log in.
+AUTOLOGIN="${AUTOLOGIN:-yes}"
 GQ_HOST=aegix
 DISK_LABEL=""
 DISK_SHORT=""
@@ -528,9 +530,10 @@ ask_timezone() {
 # review: one screen with every choice and two buttons: Install, or Change
 # something (which lists the choices). Returns 0 to install, 1 to go back a step.
 review() {
-  local rc pwtext
+  local rc pwtext starttext
   while :; do
     pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
+    starttext="disk password, then your desktop"; [[ "$AUTOLOGIN" == "yes" ]] || starttext="disk password, then log in"
     rc=0
     gq "Ready to install" --yes-button "Install" --no-button "Change something" --yesno -- "Aegix will be installed like this:
 
@@ -540,8 +543,9 @@ review() {
   Computer name  $GQ_HOST
   Time zone      $HOST_TZ
   Keyboard       ${KEYMAP:-us}
+  Starting up    $starttext
 
-Nothing is erased yet." 17 72 || rc=$?
+Nothing is erased yet." 18 72 || rc=$?
     case "$rc" in
       0)
         if gq "Last check" --defaultno --yes-button "Erase and install" --no-button "Go back" --yesno -- "Everything on
@@ -561,13 +565,14 @@ will be erased. This cannot be undone." 13 70; then
 change_something() {
   local choice rc=0 mode oldmode
   choice="$(gq "Change something" --notags --ok-button "Change" --cancel-button "Done" \
-    --menu -- "What do you want to change?" 16 60 6 \
+    --menu -- "What do you want to change?" 17 60 7 \
     disk     "The disk to install on" \
     user     "Your username" \
     password "Your password" \
     host     "The computer's name" \
     tz       "The time zone" \
-    keyboard "The keyboard layout")" || rc=$?
+    keyboard "The keyboard layout" \
+    startup  "What happens when the computer starts")" || rc=$?
   [[ "$rc" == 0 && -n "$choice" ]] || return 0
   case "$choice" in
     disk) pick_disk || true ;;
@@ -575,6 +580,13 @@ change_something() {
     host) ask_hostname || true ;;
     tz) ask_timezone || true ;;
     keyboard) choose_keyboard ;;
+    startup)
+      rc=0
+      mode="$(gq "Starting up" --notags --default-item "$AUTOLOGIN" --cancel-button "Back" --menu -- "Every time you turn the computer on, it asks for your
+disk password. What should happen after that?" 13 70 2 \
+        yes "Go straight to my desktop" \
+        no  "Ask for my password again, to log in")" || rc=$?
+      if [[ "$rc" == 0 && ( "$mode" == "yes" || "$mode" == "no" ) ]]; then AUTOLOGIN="$mode"; fi ;;
     password)
       rc=0
       mode="$(gq "Password" --notags --default-item "$PASSWORD_MODE" --cancel-button "Back" --menu -- "How many passwords?" 12 70 2 \
@@ -583,7 +595,14 @@ change_something() {
       if [[ "$rc" == 0 && -n "$mode" ]]; then
         oldmode="$PASSWORD_MODE"
         PASSWORD_MODE="$mode"
-        ask_passwords || PASSWORD_MODE="$oldmode"   # backed out: nothing changed
+        if ask_passwords; then
+          # A separate login password is only worth having if it is asked for.
+          if [[ "$mode" != "$oldmode" ]]; then
+            if [[ "$mode" == "separate" ]]; then AUTOLOGIN=no; else AUTOLOGIN=yes; fi
+          fi
+        else
+          PASSWORD_MODE="$oldmode"   # backed out: nothing changed
+        fi
       fi ;;
   esac
   return 0
@@ -856,6 +875,41 @@ enable_keyring_login() {
 }
 ### <<< keyring helpers
 
+### >>> autologin helpers (tested by tools/tests/test-install-autologin.sh)
+# enable_autologin USER [CONF] [HOME_BASE] [PACMAN_CONF]: after the disk
+# password, go straight to USER's desktop instead of asking to log in.
+#
+# The first console logs USER in by itself. With no login password typed there
+# is nothing to unlock a keyring with, so USER gets a keyring that needs no
+# password of its own; the encrypted disk is what protects it. The console
+# settings file belongs to the runit package, so pacman is told to leave it
+# alone on updates (it would silently bring the login prompt back).
+enable_autologin() {
+  local user="$1" conf="${2:-/etc/runit/sv/agetty-tty1/conf}" homes="${3:-/home}" pacconf="${4:-/etc/pacman.conf}" k LC_ALL=C
+  [[ "$user" =~ ^[a-z_][a-z0-9_-]*$ ]] || return 0
+  [[ -f "$conf" ]] || return 0
+  if ! grep -q -- '--autologin' "$conf"; then
+    if grep -q 'GETTY_ARGS="--noclear"' "$conf"; then
+      sed -i "s|GETTY_ARGS=\"--noclear\"|GETTY_ARGS=\"--noclear --autologin $user\"|" "$conf"
+    else
+      printf 'GETTY_ARGS="--noclear --autologin %s"\n' "$user" >> "$conf"
+    fi
+  fi
+  if [[ -f "$pacconf" ]] && ! grep -q '^NoUpgrade.*agetty-tty1/conf' "$pacconf"; then
+    sed -i '/^\[options\]/a NoUpgrade = etc/runit/sv/agetty-tty1/conf' "$pacconf"
+  fi
+  k="$homes/$user/.local/share/keyrings"
+  if [[ -d "$homes/$user" ]] && ! ls "$k"/* >/dev/null 2>&1; then
+    mkdir -p "$k"
+    printf 'Default_keyring' > "$k/default"
+    printf '[keyring]\ndisplay-name=Default keyring\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > "$k/Default_keyring.keyring"
+    chmod 700 "$k"; chmod 600 "$k/default" "$k/Default_keyring.keyring"
+    chown -R "$user:" "$homes/$user/.local" || true
+  fi
+  return 0
+}
+### <<< autologin helpers
+
 ### -------------------------------
 ### sanity checks (live ISO env)
 ### -------------------------------
@@ -915,6 +969,7 @@ AEGIX_BASE_URL="https://aegixlinux.org"
 # not an option.
 USE_LUKS=y
 LOCALE="${LOCALE:-$LOCALE_DEFAULT}"
+AUTOLOGIN="${AUTOLOGIN:-yes}"
 
 if tui_available; then
   guided_questions
@@ -1139,7 +1194,7 @@ install_uefi_boot() {
 ### -------------------------------
 
 # Export all variables needed in chroot
-export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS
+export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS AUTOLOGIN
 export FS_TYPE USE_LUKS ROOT_MAPPER_NAME ROOT_UUID ESP_UUID BOOTLABEL selected_device BOOT_MODE
 export BARBS_USER="$NEWUSER" BARBS_PASS="$USERPASS"
 
@@ -1150,6 +1205,7 @@ log() { printf "\n\033[1;32m[chroot] %s\033[0m\n" "\$*"; }
 $(declare -f install_uefi_boot)
 $(declare -f xorg_keyboard_conf)
 $(declare -f enable_keyring_login)
+$(declare -f enable_autologin)
 
 # shell variables passed through env from outer script
 : "\${HOSTNAME:?}" "\${NEWUSER:?}" "\${USERPASS:?}" "\${ROOTPASS:?}" "\${HOST_TZ:?}" "\${LOCALE:?}" "\${KEYMAP:?}" "\${FS_TYPE:?}" "\${USE_LUKS:?}" "\${ROOT_MAPPER_NAME:?}" "\${ROOT_UUID:?}" "\${ESP_UUID:?}" "\${BOOTLABEL:?}" "\${BOOT_MODE:?}"
@@ -1266,6 +1322,8 @@ fi
 
 # The desktop stage installed gnome-keyring: unlock it at login.
 enable_keyring_login
+# Straight to the desktop after the disk password, when that was chosen.
+if [[ "\${AUTOLOGIN}" == "yes" ]]; then enable_autologin "\${NEWUSER}"; fi
 
 log "Done inside chroot."
 CHROOT_EOF
