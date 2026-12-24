@@ -30,6 +30,13 @@ while [ ! -f "$KEYRING" ] && [ "$waited" -lt "$WAIT" ]; do
 done
 
 body="$(printf '%s\n' \
+    '          _    _____ ____ _____  __' \
+    '         / \  | ____/ ___|_ _\ \/ /' \
+    '        / _ \ |  _|| |  _ | |  \  /' \
+    '       / ___ \| |__| |_| || |  /  \' \
+    '      /_/   \_\_____\____|___|/_/\_\' \
+    '               L I N U X' \
+    '' \
     'This will install Aegix Linux on this computer.' \
     '' \
     '  * It erases one whole disk. You choose which one.' \
@@ -39,7 +46,7 @@ body="$(printf '%s\n' \
     'Use the arrow keys and Enter.')"
 
 if whiptail --title "Welcome to Aegix Linux" --yes-button "Start" --no-button "Command line" \
-        --yesno -- "$body" 15 66; then
+        --yesno -- "$body" 22 66; then
     $INSTALLER
     # The installer came back (it powers off when it succeeds): keep whatever
     # it printed on screen and add the banner below it.

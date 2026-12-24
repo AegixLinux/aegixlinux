@@ -599,7 +599,12 @@ finish_screen() {
       '3. Turn it back on and enjoy your new system.' \
       '' \
       'First it will ask for your disk password, then' \
-      "you log in as: $user")"
+      "you log in as: $user" \
+      '' \
+      'Three keys to try first (Super is the Windows key):' \
+      '  Super + Enter   open a terminal' \
+      '  Super + D       start a program by name' \
+      '  Super + F1      the built-in guide')"
     if (( failed > 0 )); then
       body+="$(printf '\n%s' \
       '' \
@@ -617,9 +622,12 @@ finish_screen() {
       'Press Enter to go to the command line.')"
   fi
 
+  # A sound, for whoever walked away during the long part.
+  if [[ "$state" == "ok" ]]; then printf '\a'; sleep 0.3; printf '\a'; sleep 0.3; printf '\a'; fi
+
   if tui_available; then
     if [[ "$state" == "ok" ]]; then
-      whiptail --title "$title" --ok-button "Turn off now" --msgbox -- "$body" 18 64 || true
+      whiptail --title "$title" --ok-button "Turn off now" --msgbox -- "$body" 23 64 || true
     else
       whiptail --title "$title" --msgbox -- "$body" 14 72 || true
     fi
@@ -638,6 +646,119 @@ finish_screen() {
   fi
 }
 ### <<< finish helpers
+
+### >>> progress helpers (tested by tools/tests/test-install-friendly.sh)
+# Once the questions are answered, the technical output (partitioning, package
+# downloads, ...) goes to the log and the screen shows one calm box per step.
+# If anything fails, a box says in which step and shows the end of the log.
+QUIET=0
+CURRENT_STAGE=""
+TICKER_PID=""
+STAGE_TOTAL=4
+POWER_DIR="${AEGIX_POWER_DIR:-/sys/class/power_supply}"
+
+# battery_warning: a laptop on battery may not last a 20 to 60 minute install.
+battery_warning() {
+  local b cap
+  tui_available || return 0
+  for b in "$POWER_DIR"/BAT*; do
+    [[ -r "$b/status" ]] || continue
+    [[ "$(cat "$b/status")" == "Discharging" ]] || continue
+    cap="$(cat "$b/capacity" 2>/dev/null || true)"
+    whiptail --backtitle "Aegix Linux installer" --title "Running on battery" --ok-button "Continue" --msgbox -- \
+"This laptop is running on battery${cap:+ (${cap}% left)}.
+
+The install takes 20 to 60 minutes. Plug it in now if you can,
+then press Enter." 12 68 || true
+    return 0
+  done
+  return 0
+}
+
+stage_box() {
+  whiptail --backtitle "Aegix Linux installer" --title "Step $1 of $STAGE_TOTAL" --infobox -- "$2" 10 68 >&3 2>/dev/null || true
+}
+
+ticker_stop() {
+  if [[ -n "$TICKER_PID" ]]; then
+    kill "$TICKER_PID" 2>/dev/null || true
+    wait "$TICKER_PID" 2>/dev/null || true
+    TICKER_PID=""
+  fi
+  return 0
+}
+
+# A long step redraws its box with the time spent, so it never looks stuck.
+ticker_start() {
+  local n="$1" text="$2" every="${AEGIX_TICK:-10}" start e
+  (
+    start=$SECONDS
+    while :; do
+      sleep "$every"
+      e=$((SECONDS - start))
+      stage_box "$n" "$text
+
+Working for $((e / 60)) min $((e % 60)) s. This is the slow part.
+It has not stopped."
+    done
+  ) &
+  TICKER_PID=$!
+}
+
+# stage N TEXT [tick]: say which step is running.
+stage() {
+  ticker_stop
+  CURRENT_STAGE="$2"
+  note "step $1 of $STAGE_TOTAL: $2"
+  if (( QUIET )); then
+    stage_box "$1" "$2
+
+You do not need to do anything."
+    if [[ "${3:-}" == "tick" ]]; then ticker_start "$1" "$2"; fi
+  else
+    log "$2..."
+  fi
+  return 0
+}
+
+# install_exit: runs whenever the installer ends while output is hidden.
+install_exit() {
+  local rc=$?
+  ticker_stop
+  (( QUIET )) || return 0
+  exec 1>&3 2>&4
+  QUIET=0
+  (( rc != 0 )) || return 0
+  whiptail --backtitle "Aegix Linux installer" --title "The install stopped" --msgbox -- \
+"It stopped during: ${CURRENT_STAGE:-getting ready}
+
+The last lines of the log:
+
+$(tail -n 5 "$INSTALL_NOTES" 2>/dev/null | cut -c1-68)
+
+The full log is $INSTALL_NOTES" 20 76 || true
+  printf '\nThe install stopped during: %s\nTo read the log:  less %s\nTo start again:   sh install.sh\n' \
+    "${CURRENT_STAGE:-getting ready}" "$INSTALL_NOTES"
+}
+
+# quiet_start: from here on, output goes to the log. Only with dialogs.
+quiet_start() {
+  tui_available || return 0
+  : >> "$INSTALL_NOTES" 2>/dev/null || return 0
+  exec 3>&1 4>&2
+  exec >> "$INSTALL_NOTES" 2>&1
+  QUIET=1
+  trap install_exit EXIT
+}
+
+# quiet_stop: give the screen back (before the finish screen).
+quiet_stop() {
+  ticker_stop
+  if (( QUIET )); then exec 1>&3 2>&4; QUIET=0; fi
+  return 0
+}
+### <<< progress helpers
+
 
 # sh install.sh --demo: show every screen with canned data and stop. It runs
 # before any check, package or disk command, so it is safe anywhere.
@@ -681,13 +802,20 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 choose_keyboard
+battery_warning
 
 # Check for internet; offline, offer Wi-Fi
 ensure_online
 
 # Install required tools not in base ISO
-log "Installing required packages..."
-pacman -Sy --noconfirm parted cryptsetup btrfs-progs || error_exit "Failed to install required packages"
+if tui_available; then
+  whiptail --backtitle "Aegix Linux installer" --title "Aegix Linux" --infobox -- "Getting ready..." 7 40 || true
+  pacman -Sy --noconfirm parted cryptsetup btrfs-progs >> "$INSTALL_NOTES" 2>&1 \
+    || error_exit "Could not download the tools the installer needs. Details: $INSTALL_NOTES"
+else
+  log "Installing required packages..."
+  pacman -Sy --noconfirm parted cryptsetup btrfs-progs || error_exit "Failed to install required packages"
+fi
 
 # Now check for everything we need
 need parted; need lsblk; need sed; need awk; need cryptsetup; need mkfs.fat
@@ -745,6 +873,9 @@ else
   read -rp "Timezone [$HOST_TZ_DEFAULT]: " HOST_TZ; HOST_TZ=${HOST_TZ:-$HOST_TZ_DEFAULT}
   prompt_password LUKS_PASS "Disk password (it encrypts your disk; you type it at every start)"
 fi
+
+quiet_start
+stage 1 "Preparing the disk"
 
 ### -------------------------------
 ### download installation files
@@ -846,6 +977,7 @@ mount "$boot_partition" /mnt/boot
 ### -------------------------------
 ### base system install
 ### -------------------------------
+stage 2 "Installing the base system" tick
 log "Installing base system (Aegix/Artix + runit)..."
 PKGS_BASE=(base base-devel linux linux-lts linux-firmware grub efibootmgr sudo vim neovim nano less man-db man-pages xorg-server xorg-xinit go zsh)
 PKGS_FS=(dosfstools e2fsprogs btrfs-progs)
@@ -859,6 +991,7 @@ carry_wifi_profile /mnt
 ### -------------------------------
 ### fstab
 ### -------------------------------
+stage 3 "Configuring your system"
 log "Generating fstab..."
 fstabgen -U /mnt >> /mnt/etc/fstab
 
@@ -1084,7 +1217,10 @@ fi
 ### -------------------------------
 read_desktop_status /mnt/root/barbs-status
 note "Syncing and unmounting"
+# Keep the install log on the new system (root only).
+if cp "$INSTALL_NOTES" /mnt/var/log/aegix-install.log 2>/dev/null; then chmod 600 /mnt/var/log/aegix-install.log || true; fi
 sync
 umount -R /mnt || true
+quiet_stop
 
 finish_screen "$DESKTOP_STATE" "$DESKTOP_FAILED" "$NEWUSER" || exit 1

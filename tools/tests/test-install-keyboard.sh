@@ -89,7 +89,7 @@ ok "no variant line when there is none"       'grep -qF "\"XkbLayout\" \"de\"" <
 
 echo "wired into install.sh"
 ok "old typed Keymap prompt is gone"          '! grep -qF "Keymap [\$KEYMAP_DEFAULT]" "$INSTALL"'
-ok "keyboard is chosen before the internet check" '[ "$(grep -n "^choose_keyboard\$" "$INSTALL" | cut -d: -f1)" -lt "$(grep -n "pacman -Sy --noconfirm parted" "$INSTALL" | cut -d: -f1)" ]'
+ok "keyboard is chosen before the internet check" '[ "$(grep -n "^choose_keyboard\$" "$INSTALL" | cut -d: -f1)" -lt "$(grep -n "pacman -Sy --noconfirm parted" "$INSTALL" | head -n 1 | cut -d: -f1)" ]'
 ok "X11 file is written on the new system"    'grep -q "xorg_keyboard_conf .* > /etc/X11/xorg.conf.d/00-keyboard.conf" "$INSTALL"'
 ok "install.sh still parses"                  'bash -n "$INSTALL"'
 finish

@@ -30,7 +30,34 @@ export TERM=ansi
 # Title on the progress boxes. Under install.sh the user never asked for
 # "BARBS", they are setting up their desktop.
 BOX_TITLE="BARBS Installation"
-[ -n "${BARBS_USER:-}" ] && BOX_TITLE="Setting up your desktop"
+if [ -n "${BARBS_USER:-}" ]; then
+    BOX_TITLE="Step 4 of 4: setting up your desktop"
+    # install.sh hides technical output in a log, so draw the progress boxes
+    # straight on the terminal.
+    whiptail() { command whiptail "$@" > /dev/tty 2>/dev/null || command whiptail "$@"; }
+fi
+
+### >>> install tips (tested by tools/tests/test-install-friendly.sh)
+# desktop_tip N: a short hint to show while package N installs. Each tip stays
+# for a few packages. Every one is a real Aegix shortcut.
+desktop_tip() {
+    case $(( ($1 / 6) % 8 )) in
+        0) echo "Tip: Super + Enter opens a terminal." ;;
+        1) echo "Tip: Super + D starts any program by name." ;;
+        2) echo "Tip: Super + F1 shows the built-in guide." ;;
+        3) echo "Tip: Super + Q closes the window you are in." ;;
+        4) echo "Tip: Super + W opens the web browser." ;;
+        5) echo "Tip: Super + Shift + W opens the Wi-Fi menu." ;;
+        6) echo "Tip: Super + Backspace locks, restarts or shuts down." ;;
+        7) echo "Tip: Click the date in the top bar for a calendar." ;;
+    esac
+}
+# tip_line: the tip for the current package, only when install.sh runs us.
+tip_line() {
+    [ -n "${BARBS_USER:-}" ] || return 0
+    printf '\\n\\n%s (Super is the Windows key.)' "$(desktop_tip "${n:-0}")"
+}
+### <<< install tips
 
 # Output log file
 LOG_FILE="/root/barbs-output.log"
@@ -159,7 +186,7 @@ manual_install() {
 # Install from official repositories
 official_repo_install() {
     log_message "[$n/$user_program_count] Installing official package: $1" | tee -a "${INSTALL_LOG}"
-    whiptail --title "$BOX_TITLE" --infobox "Installing \`$1\` ($n of $user_program_count). $1 $2" 9 70
+    whiptail --title "$BOX_TITLE" --infobox "Installing \`$1\` ($n of $user_program_count). $1 $2$(tip_line)" 12 70
 
     if pacman_install "$1"; then
         log_message "SUCCESS: $1" | tee -a "${INSTALL_LOG}"
@@ -178,7 +205,7 @@ git_make_install() {
 
     log_message "[$n/$user_program_count] Installing git+make package: $program_name from $1" | tee -a "${INSTALL_LOG}"
     whiptail --title "$BOX_TITLE" \
-        --infobox "Installing \`$program_name\` ($n of $user_program_count) via \`git\` and \`make\`. $(basename "$1") $2" 8 70
+        --infobox "Installing \`$program_name\` ($n of $user_program_count) via \`git\` and \`make\`. $(basename "$1") $2$(tip_line)" 12 70
 
     sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 --single-branch \
         --no-tags -q "$1" "${dir}" >> "${LOG_FILE}" 2>&1 ||
@@ -204,7 +231,7 @@ git_make_install() {
 aur_repo_install() {
     log_message "[$n/$user_program_count] Installing AUR package: $1" | tee -a "${INSTALL_LOG}"
     whiptail --title "$BOX_TITLE" \
-        --infobox "Installing \`$1\` ($n of $user_program_count) from the AUR. $1 $2" 9 70
+        --infobox "Installing \`$1\` ($n of $user_program_count) from the AUR. $1 $2$(tip_line)" 12 70
 
     if echo "${aur_installed_packages}" | grep -q "^$1$"; then
         log_message "SKIPPED: $1 (already installed)" | tee -a "${INSTALL_LOG}"
@@ -224,7 +251,7 @@ aur_repo_install() {
 pip_install() {
     log_message "[$n/$user_program_count] Installing pip package: $1" | tee -a "${INSTALL_LOG}"
     whiptail --title "$BOX_TITLE" \
-        --infobox "Installing the Python package \`$1\` ($n of $user_program_count). $1 $2" 9 70
+        --infobox "Installing the Python package \`$1\` ($n of $user_program_count). $1 $2$(tip_line)" 12 70
 
     [ -x "$(command -v "pip")" ] || pacman_install python-pip >> "${LOG_FILE}" 2>&1
 
