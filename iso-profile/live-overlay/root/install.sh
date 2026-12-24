@@ -1060,8 +1060,8 @@ grub-mkconfig -o /boot/grub/grub.cfg
 
 # Run BARBS if available
 if [[ -f /root/barbs.sh ]]; then
-  log "Running BARBS for desktop environment setup..."
-  bash /root/barbs.sh || log "BARBS failed or was cancelled. Check /root/barbs-errors.log for details."
+  log "Setting up your desktop. This is the longest part..."
+  bash /root/barbs.sh || log "The desktop setup stopped early. Details: /root/barbs-errors.log"
 else
   log "BARBS not found. Skipping desktop environment setup."
   log "You can download and run barbs.sh manually after rebooting."

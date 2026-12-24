@@ -27,6 +27,11 @@ PROGRAMS_CSV="${TMP_DIR}/aegix-programs.csv"
 # Set terminal for child processes
 export TERM=ansi
 
+# Title on the progress boxes. Under install.sh the user never asked for
+# "BARBS", they are setting up their desktop.
+BOX_TITLE="BARBS Installation"
+[ -n "${BARBS_USER:-}" ] && BOX_TITLE="Setting up your desktop"
+
 # Output log file
 LOG_FILE="/root/barbs-output.log"
 ERROR_LOG="/root/barbs-errors.log"
@@ -154,7 +159,7 @@ manual_install() {
 # Install from official repositories
 official_repo_install() {
     log_message "[$n/$user_program_count] Installing official package: $1" | tee -a "${INSTALL_LOG}"
-    whiptail --title "BARBS Installation" --infobox "Installing \`$1\` ($n of $user_program_count). $1 $2" 9 70
+    whiptail --title "$BOX_TITLE" --infobox "Installing \`$1\` ($n of $user_program_count). $1 $2" 9 70
 
     if pacman_install "$1"; then
         log_message "SUCCESS: $1" | tee -a "${INSTALL_LOG}"
@@ -172,7 +177,7 @@ git_make_install() {
     dir="${src_repo_dir}/${program_name}"
 
     log_message "[$n/$user_program_count] Installing git+make package: $program_name from $1" | tee -a "${INSTALL_LOG}"
-    whiptail --title "BARBS Installation" \
+    whiptail --title "$BOX_TITLE" \
         --infobox "Installing \`$program_name\` ($n of $user_program_count) via \`git\` and \`make\`. $(basename "$1") $2" 8 70
 
     sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 --single-branch \
@@ -198,7 +203,7 @@ git_make_install() {
 # Install from AUR
 aur_repo_install() {
     log_message "[$n/$user_program_count] Installing AUR package: $1" | tee -a "${INSTALL_LOG}"
-    whiptail --title "BARBS Installation" \
+    whiptail --title "$BOX_TITLE" \
         --infobox "Installing \`$1\` ($n of $user_program_count) from the AUR. $1 $2" 9 70
 
     if echo "${aur_installed_packages}" | grep -q "^$1$"; then
@@ -218,7 +223,7 @@ aur_repo_install() {
 # Install Python packages with pip
 pip_install() {
     log_message "[$n/$user_program_count] Installing pip package: $1" | tee -a "${INSTALL_LOG}"
-    whiptail --title "BARBS Installation" \
+    whiptail --title "$BOX_TITLE" \
         --infobox "Installing the Python package \`$1\` ($n of $user_program_count). $1 $2" 9 70
 
     [ -x "$(command -v "pip")" ] || pacman_install python-pip >> "${LOG_FILE}" 2>&1
