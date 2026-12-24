@@ -54,36 +54,53 @@ KEYMAP_CHOICES=(
 KEYMAPS_DIR="${AEGIX_KEYMAPS_DIR:-/usr/share/kbd/keymaps}"
 XKB_BASE_LST="${AEGIX_XKB_LST:-/usr/share/X11/xkb/rules/base.lst}"
 
-# keymap_to_xkb NAME: print "layout variant" for the X11 desktop.
+# Console names whose prefix is a different country's X11 layout.
+XKB_OVERRIDES=("la-latin1|latam" "et|ee" "et-nodeadkeys|ee")
+# Layouts with no Latin letters. On their own nobody could type a command, a
+# web address or a password, and dwm's shortcuts would not register. They are
+# installed after a US layout, with Alt+Shift to switch.
+XKB_NON_LATIN=" ru ua bg by mk gr il ge am ara ir kz kg mn rs tj th "
+
+# keymap_to_xkb NAME: print "layout|variant|options" for the X11 desktop.
 keymap_to_xkb() {
-  local name="$1" entry rest prefix
+  local name="$1" entry rest prefix layout="" variant="" options=""
   for entry in "${KEYMAP_CHOICES[@]}"; do
     if [[ "${entry%%|*}" == "$name" ]]; then
       rest="${entry#*|}"
-      printf '%s %s\n' "${rest%%|*}" "$(cut -d'|' -f2 <<< "$rest")"
-      return 0
+      layout="${rest%%|*}"; variant="$(cut -d'|' -f2 <<< "$rest")"
     fi
   done
-  # Other console keymaps: "cz-lat2" is layout "cz" when X11 knows one.
-  prefix="${name%%[-0-9]*}"
-  if [[ -n "$prefix" ]] && awk -v p="$prefix" '/^! layout/{f=1;next} /^!/{f=0} f&&$1==p{ok=1} END{exit !ok}' "$XKB_BASE_LST" 2>/dev/null; then
-    printf '%s \n' "$prefix"
-  else
-    printf 'us \n'
+  for entry in "${XKB_OVERRIDES[@]}"; do
+    if [[ "${entry%%|*}" == "$name" ]]; then layout="${entry#*|}"; fi
+  done
+  if [[ -z "$layout" ]]; then
+    # Other console keymaps: "cz-lat2" is layout "cz" when X11 knows one.
+    prefix="${name%%[-0-9]*}"
+    if [[ -n "$prefix" ]] && awk -v p="$prefix" '/^! layout/{f=1;next} /^!/{f=0} f&&$1==p{ok=1} END{exit !ok}' "$XKB_BASE_LST" 2>/dev/null; then
+      layout="$prefix"
+    else
+      layout="us"
+    fi
   fi
+  if [[ "$XKB_NON_LATIN" == *" $layout "* ]]; then
+    layout="us,$layout"; options="grp:alt_shift_toggle"
+  fi
+  printf '%s|%s|%s\n' "$layout" "$variant" "$options"
 }
 
-# xorg_keyboard_conf LAYOUT VARIANT: print the X11 keyboard config file.
+# xorg_keyboard_conf LAYOUT VARIANT [OPTIONS]: print the X11 keyboard config file.
 xorg_keyboard_conf() {
   echo 'Section "InputClass"'
   echo '    Identifier "system-keyboard"'
   echo '    MatchIsKeyboard "on"'
   echo "    Option \"XkbLayout\" \"$1\""
   if [ -n "${2:-}" ]; then echo "    Option \"XkbVariant\" \"$2\""; fi
+  if [ -n "${3:-}" ]; then echo "    Option \"XkbOptions\" \"$3\""; fi
   echo 'EndSection'
 }
 
-# choose_keyboard: sets KEYMAP, XKB_LAYOUT, XKB_VARIANT and loads the keymap.
+# choose_keyboard: sets KEYMAP, XKB_LAYOUT, XKB_VARIANT, XKB_OPTIONS and loads
+# the keymap.
 choose_keyboard() {
   local default="${KEYMAP_DEFAULT:-us}" rows entry choice rc cancels=0 all name
   if ! tui_available; then
@@ -124,15 +141,22 @@ choose_keyboard() {
       default="$choice"
     done
   fi
-  IFS=' ' read -r XKB_LAYOUT XKB_VARIANT <<< "$(keymap_to_xkb "$KEYMAP")" || true
-  XKB_LAYOUT="${XKB_LAYOUT:-us}"; XKB_VARIANT="${XKB_VARIANT:-}"
+  IFS='|' read -r XKB_LAYOUT XKB_VARIANT XKB_OPTIONS <<< "$(keymap_to_xkb "$KEYMAP")" || true
+  XKB_LAYOUT="${XKB_LAYOUT:-us}"; XKB_VARIANT="${XKB_VARIANT:-}"; XKB_OPTIONS="${XKB_OPTIONS:-}"
 }
 ### <<< keyboard helpers
 
 ### >>> network helpers (tested by tools/tests/test-install-network.sh)
+# Online means a known web page comes back as itself. A network with a login
+# page answers every request with its own page, and must not count as online.
+# Only when the check cannot be reached at all does a plain ping decide.
 is_online() {
-  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 \
-    || curl -fsS -m 6 http://ping.archlinux.org/nm-check.txt >/dev/null 2>&1
+  local body
+  if body="$(curl -sS -m 6 http://ping.archlinux.org/nm-check.txt 2>/dev/null)"; then
+    [[ "$body" == "NetworkManager is online"* ]]
+    return
+  fi
+  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1
 }
 
 # The Wi-Fi picker ships beside install.sh on the Aegix ISO. It is absent when
@@ -148,18 +172,33 @@ find_wifi_helper() {
 # ensure_online: return once the internet is reachable. Offline, it opens the
 # Wi-Fi picker; it only stops the installer when the user says so.
 ensure_online() {
-  local helper rc
+  local helper rc use_wifi=1 waited
   while ! is_online; do
     helper="$(find_wifi_helper)" || helper=""
     if [[ -z "$helper" ]] || ! tui_available; then
       err "No internet connection detected. Plug in a cable or run nmtui, then run: sh install.sh"
       exit 1
     fi
-    rc=0
-    bash "$helper" --installer || rc=$?
+    rc=10
+    if (( use_wifi )); then
+      rc=0
+      bash "$helper" --installer || rc=$?
+    fi
     case "$rc" in
       0) ;;
-      10|11) tui_ask --msgbox -- "Plug in a network cable, then press Enter." 8 60 || true ;;
+      10|11)
+        # No Wi-Fi to offer (11), or the user wants a cable (10). Every pass
+        # through here needs an answer, and "Stop" always gets out.
+        [[ "$rc" == 11 ]] && use_wifi=0
+        if ! tui_ask --yes-button "Check again" --no-button "Stop" \
+            --yesno -- "Plug in a network cable, then choose Check again." 8 60; then
+          err "No internet connection. To start again, type: sh install.sh"
+          exit 1
+        fi
+        # A freshly plugged cable needs a moment to get an address.
+        waited=0
+        while ! is_online && (( waited < ${AEGIX_NET_WAIT:-15} )); do sleep 1; waited=$((waited + 1)); done
+        ;;
       *)
         if ! tui_ask --yesno -- "The installer needs the internet. Try again?" 8 60; then
           err "No internet connection. To start again, type: sh install.sh"
@@ -632,7 +671,7 @@ install_uefi_boot() {
 ### -------------------------------
 
 # Export all variables needed in chroot
-export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP XKB_LAYOUT XKB_VARIANT
+export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS
 export FS_TYPE USE_LUKS ROOT_MAPPER_NAME ROOT_UUID ESP_UUID BOOTLABEL selected_device BOOT_MODE
 export BARBS_USER="$NEWUSER" BARBS_PASS="$USERPASS"
 
@@ -650,7 +689,7 @@ $(declare -f enable_keyring_login)
 log "Locale, time, hostname..."
 echo "KEYMAP=\${KEYMAP}" > /etc/vconsole.conf
 mkdir -p /etc/X11/xorg.conf.d
-xorg_keyboard_conf "\${XKB_LAYOUT:-us}" "\${XKB_VARIANT:-}" > /etc/X11/xorg.conf.d/00-keyboard.conf
+xorg_keyboard_conf "\${XKB_LAYOUT:-us}" "\${XKB_VARIANT:-}" "\${XKB_OPTIONS:-}" > /etc/X11/xorg.conf.d/00-keyboard.conf
 sed -i "s/^#\(\${LOCALE//\//\/}\)/\1/" /etc/locale.gen || true
 echo "\${LOCALE} UTF-8" >> /etc/locale.gen
 locale-gen

@@ -13,7 +13,8 @@ ok "install.sh has the network helpers block" '[ -n "$block" ]'
 # Online when $T/online exists. The fake helper answers with the next exit
 # code in $T/helper_rcs, and gets us online on a 0 when $T/helper_works exists.
 fake ping '[ -e "$T/online" ]'
-fake curl '[ -e "$T/online" ]'
+fake curl 'if [ -e "$T/portal" ]; then echo "<html>sign in</html>"; exit 0; fi
+[ -e "$T/online" ] && echo "NetworkManager is online"'
 cat > "$T/helper" <<'X'
 #!/bin/bash
 echo "$*" >> "$T/helper.log"
@@ -22,10 +23,10 @@ rc="$(head -n 1 "$T/helper_rcs")"; sed -i 1d "$T/helper_rcs"
 [ "${rc:-1}" = cable ] && { touch "$T/online"; exit 10; }
 exit "${rc:-1}"
 X
-reset() { rm -f "$T/online" "$T/helper.log" "$T/helper_works"; : > "$T/helper_rcs"; }
+reset() { rm -f "$T/online" "$T/portal" "$T/helper.log" "$T/helper_works"; : > "$T/helper_rcs"; }
 # gate [ENV=VAL...]: run ensure_online; rc and $T/out
 gate() {
-    env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_WIFI_HELPER="$T/helper" "$@" timeout 8 bash -c "
+    env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_NET_WAIT=0 AEGIX_WIFI_HELPER="$T/helper" "$@" timeout 8 bash -c "
         set -euo pipefail; IFS=\$'\n\t'
         err() { echo \"ERR: \$*\"; }; warn() { echo \"WARN: \$*\"; }
         $kb
@@ -44,8 +45,16 @@ ok "helper is told the installer called it"    'grep -qxF -- "--installer" "$T/h
 reset; touch "$T/helper_works"; printf '0\n0\n' > "$T/helper_rcs"; rm "$T/helper_works"
 ( sleep 1; touch "$T/helper_works" ) & tui_script; gate; wait
 ok "helper says ok but still offline: asks again, does not continue early" '[ "$(runs)" -ge 2 ]'
-reset; echo cable > "$T/helper_rcs"; tui_script; gate
-ok "Skip: asks for a cable, then re-checks"    '[ $rc = 0 ] && tui_saw "Plug in a network cable, then press Enter." && grep -q CONTINUED "$T/out"'
+reset; echo cable > "$T/helper_rcs"; tui_script '0|'; gate
+ok "Skip: asks for a cable, then re-checks"    '[ $rc = 0 ] && tui_saw "Plug in a network cable, then choose Check again." && grep -q CONTINUED "$T/out"'
+reset; echo 11 > "$T/helper_rcs"; tui_script '1|'; gate
+ok "no adapter, no cable, Stop: leaves with a message" '[ $rc = 1 ] && grep -qF "sh install.sh" "$T/out" && [ "$(runs)" = 1 ]'
+reset; echo 11 > "$T/helper_rcs"; tui_script '0|' '0|' '1|'; gate
+ok "no adapter: the Wi-Fi picker is not reopened" '[ $rc = 1 ] && [ "$(runs)" = 1 ] && [ "$(grep -c "Check again" "$FAKE_TUI_LOG")" = 3 ]'
+reset; echo 11 > "$T/helper_rcs"; tui_script; gate
+ok "no adapter and end of input does not spin" '[ $rc = 1 ] && [ "$(runs)" = 1 ]'
+reset; touch "$T/online" "$T/portal"; echo 10 > "$T/helper_rcs"; tui_script '1|'; gate
+ok "a login-page network is not treated as online" '[ $rc = 1 ] && ! grep -q CONTINUED "$T/out"'
 reset; echo 1 > "$T/helper_rcs"; tui_script '1|'; gate
 ok "left Wi-Fi, chose not to retry: stops with a message" '[ $rc = 1 ] && ! grep -q CONTINUED "$T/out" && grep -qF "sh install.sh" "$T/out"'
 reset; printf '1\n0\n' > "$T/helper_rcs"; touch "$T/helper_works"; tui_script '0|'; gate

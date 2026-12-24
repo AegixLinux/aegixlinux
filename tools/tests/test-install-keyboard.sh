@@ -11,7 +11,8 @@ ok "install.sh has the keyboard helpers block" '[ -n "$block" ]'
 
 fake loadkeys 'echo "$*" >> "$T/loadkeys.log"; [ ! -e "$T/loadkeys_fails" ]'
 mkdir -p "$T/maps/i386/qwerty" "$T/maps/i386/qwertz"
-touch "$T/maps/i386/qwertz/cz-lat2.map.gz" "$T/maps/i386/qwerty/zz-odd.map.gz" "$T/maps/i386/qwerty/us.map.gz"
+touch "$T/maps/i386/qwertz/cz-lat2.map.gz" "$T/maps/i386/qwerty/zz-odd.map.gz" "$T/maps/i386/qwerty/us.map.gz" \
+    "$T/maps/i386/qwerty/la-latin1.map.gz" "$T/maps/i386/qwerty/et.map.gz" "$T/maps/i386/qwerty/ua.map.gz"
 
 # kb [ENV=VAL...]: run choose_keyboard as install.sh would; result in $T/out, rc
 kb() {
@@ -20,7 +21,8 @@ kb() {
         set -euo pipefail; IFS=\$'\n\t'
         $block
         choose_keyboard
-        echo \"KEYMAP=\$KEYMAP LAYOUT=\$XKB_LAYOUT VARIANT=\$XKB_VARIANT\"" < "${KB_STDIN:-/dev/null}" > "$T/out" 2>&1
+        echo \"KEYMAP=\$KEYMAP LAYOUT=\$XKB_LAYOUT VARIANT=\$XKB_VARIANT\"
+        echo \"OPTIONS=\$XKB_OPTIONS\"" < "${KB_STDIN:-/dev/null}" > "$T/out" 2>&1
     rc=$?
 }
 fn() { bash -c "set -euo pipefail; IFS=\$'\n\t'; $block
@@ -52,6 +54,18 @@ ok "an unknown name falls back to layout us"  'grep -qxF "KEYMAP=zz-odd LAYOUT=u
 tui_script '0|more' '1|' '0|it' '0|' '0|'; kb
 ok "Back from More returns to the short list" 'grep -qxF "KEYMAP=it LAYOUT=it VARIANT=" "$T/out"'
 
+echo "layouts that must not strand the user"
+tui_script '0|ru' '0|' '0|'; kb
+ok "Russian keeps a US layout first, with a switch key" 'grep -qxF "KEYMAP=ru LAYOUT=us,ru VARIANT=" "$T/out" && grep -qxF "OPTIONS=grp:alt_shift_toggle" "$T/out"'
+tui_script '0|more' '0|ua' '0|' '0|'; kb
+ok "Ukrainian (from More) does too"          'grep -qxF "KEYMAP=ua LAYOUT=us,ua VARIANT=" "$T/out" && grep -qxF "OPTIONS=grp:alt_shift_toggle" "$T/out"'
+tui_script '0|de-latin1' '0|' '0|'; kb
+ok "a Latin layout stays single, no switch key" 'grep -qxF "KEYMAP=de-latin1 LAYOUT=de VARIANT=" "$T/out" && grep -qxF "OPTIONS=" "$T/out"'
+tui_script '0|more' '0|la-latin1' '0|' '0|'; kb
+ok "la-latin1 is Latin American, not Lao"    'grep -qxF "KEYMAP=la-latin1 LAYOUT=latam VARIANT=" "$T/out"'
+tui_script '0|more' '0|et' '0|' '0|'; kb
+ok "et is Estonian, not Amharic"             'grep -qxF "KEYMAP=et LAYOUT=ee VARIANT=" "$T/out"'
+
 echo "robustness"
 touch "$T/loadkeys_fails"; tui_script '0|us' '0|' '0|'; kb; rm -f "$T/loadkeys_fails"
 ok "loadkeys failing does not abort"          '[ $rc = 0 ] && grep -qxF "KEYMAP=us LAYOUT=us VARIANT=" "$T/out"'
@@ -68,6 +82,8 @@ mv "$FAKE_BIN/whiptail.off" "$FAKE_BIN/whiptail"
 echo "X11 keyboard file"
 conf="$(fn 'xorg_keyboard_conf us dvorak')"
 ok "has layout and variant"                   'grep -qF "Option \"XkbLayout\" \"us\"" <<< "$conf" && grep -qF "Option \"XkbVariant\" \"dvorak\"" <<< "$conf"'
+conf="$(fn 'xorg_keyboard_conf us,ru "" grp:alt_shift_toggle')"
+ok "switch key is written when there are two layouts" 'grep -qF "Option \"XkbLayout\" \"us,ru\"" <<< "$conf" && grep -qF "Option \"XkbOptions\" \"grp:alt_shift_toggle\"" <<< "$conf"'
 conf="$(fn 'xorg_keyboard_conf de ""')"
 ok "no variant line when there is none"       'grep -qF "\"XkbLayout\" \"de\"" <<< "$conf" && ! grep -q XkbVariant <<< "$conf" && grep -q "MatchIsKeyboard" <<< "$conf"'
 

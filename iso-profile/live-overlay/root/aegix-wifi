@@ -32,8 +32,10 @@ TITLE="Aegix Linux"
 # the answer. The "--" keeps text that starts with a dash from being read as
 # an option.
 ask() { whiptail --title "$TITLE" "$@" 3>&1 1>&2 2>&3; }
-msg() { whiptail --title "$TITLE" --msgbox -- "$1" 12 70; }
-info() { whiptail --title "$TITLE" --infobox -- "$1" 7 60; }
+# Message and info boxes draw on stderr too: they are sometimes shown from
+# inside a $(...) capture, where stdout is not the screen.
+msg() { whiptail --title "$TITLE" --msgbox -- "$1" 12 70 1>&2; }
+info() { whiptail --title "$TITLE" --infobox -- "$1" 7 60 1>&2; }
 
 # ---- online check ---------------------------------------------------------
 # Copied from portal_probe in etc/skel/.local/bin/wifimenu (which must stay a
@@ -150,7 +152,6 @@ ask_password() {
         [ "$rc" = 0 ] || return 1
         if [ "${#pw}" -lt 8 ] || [ "${#pw}" -gt 63 ]; then
             note="Wi-Fi passwords are 8 to 63 characters. Try again."$'\n\n'
-            msg "Wi-Fi passwords are 8 to 63 characters. Try again."
             continue
         fi
         printf '%s' "$pw"

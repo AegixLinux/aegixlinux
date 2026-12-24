@@ -81,14 +81,23 @@ ok "exits 0"                          '[ $rc = 0 ]'
 ok "not passed to nmcli"              '! grep -qF "\"c\"" "$T/nmcli.log"'
 
 echo "password length"
-reset; tui_script '0|1' '0|short12' '0|longenough1'; wifi --installer
+reset; echo 'longenough1' > "$T/good_psk"; tui_script '0|1' '0|short12' '0|longenough1'; wifi --installer
 ok "7 characters is rejected"         'tui_saw "Wi-Fi passwords are 8 to 63 characters. Try again."'
 ok "nmcli was tried once, not twice"  '[ "$(grep -c "con up" "$T/nmcli.log")" = 1 ]'
+ok "the next password is used exactly" '[ $rc = 0 ] && grep -qxF "psk=longenough1" "$KEY"'
+ok "no dialog drew into a captured value" '! grep -q "SCREEN" "$KEY"'
+long64="$(printf 'a%.0s' $(seq 1 64))"
+reset; echo 'longenough1' > "$T/good_psk"; tui_script '0|1' "0|$long64" '0|longenough1'; wifi --installer
+ok "64 characters is rejected"        'tui_saw "Wi-Fi passwords are 8 to 63 characters. Try again." && [ "$(grep -c "con up" "$T/nmcli.log")" = 1 ] && [ $rc = 0 ]'
+reset; printf '%s\n' '\sleadspace1' > "$T/good_psk"; tui_script '0|1' '0| leadspace1'; wifi --installer
+ok "a leading space is kept"          '[ $rc = 0 ] && grep -qxF "psk=\\sleadspace1" "$KEY"'
 
 echo "odd network name"
 reset; printf '%s\n' '70:WPA2:Caf\: "x" -y' > "$T/scan"; tui_script '0|1' '0|password99'; wifi --installer
 ok "name round trips into the keyfile" '[ "$(decode)" = "Caf: \"x\" -y" ]'
 ok "exits 0"                           '[ $rc = 0 ]'
+reset; printf '%s\n' '70:WPA2:-dash Café' > "$T/scan"; tui_script '0|1' '0|password99'; wifi --installer
+ok "leading dash and non-ASCII name round trips" '[ $rc = 0 ] && [ "$(decode)" = "-dash Café" ]'
 
 echo "crowded scan"
 reset; { for i in $(seq 1 40); do echo "$((i + 20)):WPA2:Net$((i % 12))"; done; echo '99:WPA2:'; echo '15:WPA2:Net3'; } > "$T/scan"

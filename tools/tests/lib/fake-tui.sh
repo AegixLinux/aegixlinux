@@ -1,7 +1,7 @@
 # fake-tui.sh: shared test helpers. Source it from a test script.
 #
 # Provides a temp dir $T, a $FAKE_BIN directory to put first on PATH, and a
-# fake whiptail in it. The fake logs its arguments to $FAKE_TUI_LOG and takes
+# fake whiptail in it. The fake draws on stdout like the real one, logs its arguments to $FAKE_TUI_LOG and takes
 # its answer from the next line of $FAKE_TUI_SCRIPT, written "exitcode|text"
 # (text goes to stderr, as whiptail does). Message and info boxes need no
 # answer and return 0. An exhausted script answers 255, like the Escape key.
@@ -14,6 +14,9 @@ export T FAKE_BIN FAKE_TUI_LOG="$T/tui.log" FAKE_TUI_SCRIPT="$T/tui.script"
 cat > "$FAKE_BIN/whiptail" <<'X'
 #!/bin/bash
 printf '%s\n' "$*" >> "$FAKE_TUI_LOG"
+# The real whiptail draws the screen on stdout. A dialog whose stdout is being
+# captured would vanish and corrupt the captured value: make that visible.
+printf '\033[2J<SCREEN>\n'
 case " $* " in *" --msgbox "*|*" --infobox "*) exit 0 ;; esac
 line="$(head -n 1 "$FAKE_TUI_SCRIPT")"
 [ -n "$line" ] || exit 255

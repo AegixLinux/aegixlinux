@@ -67,6 +67,14 @@ write_status() {
     if desktop_usable "$1"; then state=ok; fi
     printf 'desktop=%s\nfailed=%s\n' "$state" "${#failed_packages[@]}" > "$2"
 }
+
+# status_on_exit USER FILE: report the result however the script ends. This
+# script runs with "set -e", so a late, harmless failure would otherwise leave
+# no report, and install.sh would call a finished desktop unfinished.
+status_on_exit() {
+    # shellcheck disable=SC2064
+    trap "write_status '$1' '$2'" EXIT
+}
 ### <<< status helpers
 
 #==============================================================================
@@ -533,6 +541,7 @@ main() {
         log_message "Running from install.sh, using pre-configured user: ${BARBS_USER}"
         user_name="${BARBS_USER}"
         pass1="${BARBS_PASS}"
+        status_on_exit "${user_name}" /root/barbs-status
     else
         # Standalone mode: prompt for user info
         welcome_message || error "User exited."
@@ -618,8 +627,6 @@ main() {
     visudo -cf /etc/sudoers.d/01-aegix-wheel >> "${LOG_FILE}" 2>&1 ||
         { log_message "ERROR: sudoers drop-in invalid, removing" | tee -a "${ERROR_LOG}"
           rm -f /etc/sudoers.d/01-aegix-wheel; }
-
-    write_status "${user_name}" /root/barbs-status
 
     # Display completion message (install.sh shows its own closing screen)
     [ -n "${BARBS_USER:-}" ] || finale

@@ -37,8 +37,19 @@ ok "user config missing: incomplete"            'is "desktop=incomplete failed=0
 full; status 3
 ok "three failed extras: still ok, failed=3"    'is "desktop=ok failed=3"'
 
+echo "a late failure still reports"
+full
+PATH="$T/cmds:/usr/bin:/bin" BARBS_HOME_BASE="$T/home" /bin/bash -c "
+    set -e
+    $block
+    : > '$T/status'
+    status_on_exit sam '$T/status'
+    false
+    echo not-reached" < /dev/null > "$T/out" 2>&1
+ok "status is written when the script dies late" 'is "desktop=ok failed=0" && ! grep -q not-reached "$T/out"'
+ok "barbs.sh arms it when install.sh runs it"   'grep -q "status_on_exit \"\${user_name}\" /root/barbs-status" "$BARBS"'
+
 echo "wired into barbs.sh"
-ok "status is written at the end of main"       'grep -q "^    write_status \"\${user_name}\" /root/barbs-status" "$BARBS"'
 ok "closing dialog only when run on its own"    'grep -q "^    \[ -n \"\${BARBS_USER:-}\" \] || finale" "$BARBS" && ! grep -q "^    finale\$" "$BARBS"'
 ok "barbs.sh still parses"                      'bash -n "$BARBS"'
 finish
