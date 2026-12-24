@@ -18,6 +18,12 @@ err() { printf "\n\033[1;31m[✗] %s\033[0m\n" "$*"; }
 error_exit() { err "$*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || error_exit "missing dependency: $1"; }
 
+# The only option is --demo. A mistyped one must not start a real install.
+case "${1:-}" in
+  ""|--demo) ;;
+  *) echo "install.sh: unknown option: $1 (the only option is --demo)" >&2; exit 2 ;;
+esac
+
 # Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
 # background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
 # same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
@@ -674,8 +680,10 @@ POWER_DIR="${AEGIX_POWER_DIR:-/sys/class/power_supply}"
 battery_warning() {
   local b cap
   tui_available || return 0
-  for b in "$POWER_DIR"/BAT*; do
+  for b in "$POWER_DIR"/*; do
     [[ -r "$b/status" ]] || continue
+    # Batteries are usually BAT0, BAT1; some machines name them otherwise.
+    [[ "${b##*/}" == BAT* || "$(cat "$b/type" 2>/dev/null)" == "Battery" ]] || continue
     [[ "$(cat "$b/status")" == "Discharging" ]] || continue
     cap="$(cat "$b/capacity" 2>/dev/null || true)"
     whiptail --backtitle "Aegix Linux installer" --title "Running on battery" --ok-button "Continue" --msgbox -- \

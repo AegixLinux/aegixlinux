@@ -86,6 +86,10 @@ ok "plugged in: says nothing"                  '! tui_saw "battery" && grep -qxF
 PENV="AEGIX_POWER_DIR=$T/pw2" p 'battery_warning; echo went-on'
 ok "a desktop with no battery: says nothing"   '! tui_saw "battery" && grep -qxF went-on "$T/screen"'
 
+mkdir -p "$T/pw4/CMB0" "$T/pw4/ADP1"; echo Battery > "$T/pw4/CMB0/type"; echo Discharging > "$T/pw4/CMB0/status"; echo 55 > "$T/pw4/CMB0/capacity"; echo Mains > "$T/pw4/ADP1/type"
+PENV="AEGIX_POWER_DIR=$T/pw4" p 'battery_warning; echo went-on'
+ok "a battery with an unusual name is noticed too" 'tui_saw "running on battery" && tui_saw "55%"'
+
 echo "finish screen extras"
 fake poweroff 'echo off >> "$T/poweroff.log"'
 p 'finish_screen ok 0 timothy'
@@ -109,6 +113,17 @@ for i in \$(seq 1 200); do desktop_tip \$i; done" | sort -u)"
 ok "every tip is a real shortcut"              '[ "$(grep -c . <<< "$alltips")" -ge 6 ] && ! grep -qvE "Super \+ (Enter|D|F1|Backspace|Q|W|R|M|F|Shift \+ W)|Click the date" <<< "$alltips"'
 ok "tips appear only under the installer"      'grep -A2 "^tip_line()" "$BARBS" | grep -q BARBS_USER'
 ok "desktop boxes reach the screen while output is hidden" 'grep -q "command whiptail \"\$@\" > /dev/tty" "$BARBS"'
+
+echo "plain words under the installer"
+words() { BARBS_USER="$1" bash -c "$(blk 'plain words' "$BARBS")
+echo \"\$WORD_GIT|\$WORD_AUR|\$WORD_PIP|\$WORD_HELPER|\$WORD_KEYS|\$WORD_REPOS\""; }
+ok "barbs.sh has the plain words block"        '[ -n "$(blk "plain words" "$BARBS")" ]'
+ok "no packaging jargon when install.sh runs it" '! words sam | grep -qiE "AUR|git|make|Arch|Python|keyring"'
+ok "standalone BARBS keeps its own wording"    'words "" | grep -q "AUR" && words "" | grep -q "git"'
+
+echo "options"
+ok "a mistyped option does not start a real install" '
+  out="$(bash "$INSTALL" --dmeo 2>&1 </dev/null)"; rc=$?; [ $rc = 2 ] && grep -q "only option is --demo" <<< "$out"'
 
 echo "welcome box"
 fake fake-welcome 'true'; touch "$T/keyring"; tui_script '1|'

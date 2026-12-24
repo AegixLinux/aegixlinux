@@ -37,6 +37,24 @@ if [ -n "${BARBS_USER:-}" ]; then
     whiptail() { command whiptail "$@" > /dev/tty 2>/dev/null || command whiptail "$@"; }
 fi
 
+### >>> plain words (tested by tools/tests/test-install-friendly.sh)
+# How the progress boxes describe what they do. Run on its own, BARBS says how
+# each program is installed. Under install.sh the person is setting up a
+# desktop for the first time, and the method means nothing to them.
+WORD_GIT=" via \`git\` and \`make\`"
+WORD_AUR=" from the AUR"
+WORD_PIP="the Python package "
+WORD_HELPER="an AUR helper"
+WORD_KEYS="Refreshing Arch Keyring..."
+WORD_REPOS="Enabling Arch Repositories..."
+if [ -n "${BARBS_USER:-}" ]; then
+    WORD_GIT=""; WORD_AUR=""; WORD_PIP=""
+    WORD_HELPER="a helper for installing more programs"
+    WORD_KEYS="Checking that downloads are genuine..."
+    WORD_REPOS="Adding places to download programs from..."
+fi
+### <<< plain words
+
 ### >>> install tips (tested by tools/tests/test-install-friendly.sh)
 # desktop_tip N: a short hint to show while package N installs. Each tip stays
 # for a few packages. Every one is a real Aegix shortcut.
@@ -122,11 +140,11 @@ pacman_install() {
 refresh_keys() {
     case "$(readlink -f /sbin/init)" in
         *systemd*)
-            whiptail --infobox "Refreshing Arch Keyring..." 7 40
+            whiptail --infobox "$WORD_KEYS" 7 50
             pacman --noconfirm -S archlinux-keyring >> "${LOG_FILE}" 2>&1
             ;;
         *)
-            whiptail --infobox "Enabling Arch Repositories..." 7 40
+            whiptail --infobox "$WORD_REPOS" 7 50
 
             # Remove [community] section if it exists
             if grep -q "^\[community\]" /etc/pacman.conf; then
@@ -169,7 +187,7 @@ Include = /etc/pacman.d/mirrorlist-arch" >> /etc/pacman.conf
 manual_install() {
     pacman -Qq "$1" && return 0
 
-    whiptail --infobox "Installing \"$1\", an AUR helper..." 7 50
+    whiptail --infobox "Installing \"$1\", ${WORD_HELPER}..." 7 60
     sudo -u "${user_name}" mkdir -p "${src_repo_dir}/$1"
 
     sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 --single-branch \
@@ -205,7 +223,7 @@ git_make_install() {
 
     log_message "[$n/$user_program_count] Installing git+make package: $program_name from $1" | tee -a "${INSTALL_LOG}"
     whiptail --title "$BOX_TITLE" \
-        --infobox "Installing \`$program_name\` ($n of $user_program_count) via \`git\` and \`make\`. $(basename "$1") $2$(tip_line)" 12 70
+        --infobox "Installing \`$program_name\` ($n of $user_program_count)${WORD_GIT}. $(basename "$1") $2$(tip_line)" 12 70
 
     sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 --single-branch \
         --no-tags -q "$1" "${dir}" >> "${LOG_FILE}" 2>&1 ||
@@ -231,7 +249,7 @@ git_make_install() {
 aur_repo_install() {
     log_message "[$n/$user_program_count] Installing AUR package: $1" | tee -a "${INSTALL_LOG}"
     whiptail --title "$BOX_TITLE" \
-        --infobox "Installing \`$1\` ($n of $user_program_count) from the AUR. $1 $2$(tip_line)" 12 70
+        --infobox "Installing \`$1\` ($n of $user_program_count)${WORD_AUR}. $1 $2$(tip_line)" 12 70
 
     if echo "${aur_installed_packages}" | grep -q "^$1$"; then
         log_message "SKIPPED: $1 (already installed)" | tee -a "${INSTALL_LOG}"
@@ -251,7 +269,7 @@ aur_repo_install() {
 pip_install() {
     log_message "[$n/$user_program_count] Installing pip package: $1" | tee -a "${INSTALL_LOG}"
     whiptail --title "$BOX_TITLE" \
-        --infobox "Installing the Python package \`$1\` ($n of $user_program_count). $1 $2$(tip_line)" 12 70
+        --infobox "Installing ${WORD_PIP}\`$1\` ($n of $user_program_count). $1 $2$(tip_line)" 12 70
 
     [ -x "$(command -v "pip")" ] || pacman_install python-pip >> "${LOG_FILE}" 2>&1
 
