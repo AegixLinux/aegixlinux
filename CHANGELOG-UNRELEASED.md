@@ -20,3 +20,5 @@ The contract:
 - **Notifications keep their size**: with the NVIDIA driver on the new X server, notifications could come up three times too big after login. They now size themselves from the same setting as everything else.
 - **A slip at the disk question no longer ends the install**: pressing Enter, a typo, or typing `yes` in lowercase used to stop the installer. It now asks again, and says nothing was erased. It also refuses a partition name where a whole disk is needed.
 - **The calendar stays open**: clicking the date in the status bar opens a calendar in the middle of the screen, and it now stays there while you page through months or use other windows. To close it, click the date again, press Escape, or use its Close button.
+- **The installer has Aegix colours**: black background, magenta borders, cyan titles and highlights, on every screen from the Welcome box to the finish.
+- **The calendar matches your wallpaper**: it takes its colours from the same palette pywal builds from the wallpaper, and falls back to the GTK theme when there is none.

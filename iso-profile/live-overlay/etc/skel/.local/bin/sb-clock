@@ -22,6 +22,30 @@ esac
 # calendar_toggle: open the calendar in the middle of the screen (where dwm
 # puts new floating windows), or close it if it is open. It stays open while you use other windows, so you can page through
 # months. To dismiss it: click the date again, press Escape, or use Close.
+# calendar_css: print a stylesheet in the wallpaper's colours (pywal writes
+# them to ~/.cache/wal/colors.sh each time the wallpaper is set). Prints
+# nothing when there are none, and the calendar keeps the GTK theme. The file
+# is read for colour codes only, never run.
+calendar_css() {
+        wal="${XDG_CACHE_HOME:-$HOME/.cache}/wal/colors.sh"
+        [ -r "$wal" ] || return 0
+        walcolor() { sed -n "s/^$1='\\(#[0-9A-Fa-f]\\{6\\}\\)'.*/\\1/p" "$wal" | head -n 1; }
+        bg=$(walcolor background); fg=$(walcolor foreground)
+        accent=$(walcolor color4); head=$(walcolor color6); dim=$(walcolor color8)
+        [ -n "$bg" ] && [ -n "$fg" ] || return 0
+        accent=${accent:-$fg}; head=${head:-$fg}; dim=${dim:-$fg}
+        printf '%s\n' \
+                "window, .background, box, calendar { background-color: $bg; color: $fg; }" \
+                "window { border: 1px solid $accent; }" \
+                "calendar { border: none; padding: 4px; }" \
+                "calendar.header, calendar.button { color: $head; }" \
+                "calendar.highlight { color: $accent; }" \
+                "calendar:indeterminate { color: $dim; }" \
+                "calendar:selected { background-color: $accent; color: $bg; }" \
+                "button { background-image: none; background-color: $bg; color: $fg; border: 1px solid $dim; box-shadow: none; text-shadow: none; }" \
+                "button:hover { background-color: $accent; color: $bg; }"
+}
+
 calendar_toggle() {
         pidfile="${XDG_RUNTIME_DIR:-/tmp}/aegix-calendar.pid"
         pid=$(cat "$pidfile" 2>/dev/null)
@@ -31,9 +55,10 @@ calendar_toggle() {
                 : > "$pidfile"
                 return 0
         fi
+        css=$(calendar_css)
         # Output goes nowhere: the status bar reads this script's stdout.
         yad --calendar --title="Calendar" --undecorated --fixed \
-            --on-top --skip-taskbar --button="Close:0" >/dev/null 2>&1 &
+            --on-top --skip-taskbar --button="Close:0" ${css:+--css="$css"} >/dev/null 2>&1 &
         echo $! > "$pidfile"
 }
 # <<< calendar

@@ -10,6 +10,12 @@ INSTALLER="${AEGIX_INSTALLER:-bash /root/install.sh}"
 KEYRING="${AEGIX_KEYRING:-/etc/pacman.d/gnupg/trustdb.gpg}"
 WAIT="${AEGIX_KEYRING_WAIT:-60}"
 
+# Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
+# background, magenta borders, cyan titles and highlights. Keep this line the
+# same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
+# others: docs/installer-palette.html in the AEGIX_AGENTIC notebook.
+export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=brightmagenta,black title=brightcyan,black textbox=lightgray,black listbox=lightgray,black actsellistbox=black,cyan button=black,cyan compactbutton=cyan,black entry=white,blue shadow=gray,black}"
+
 if [ -n "${AEGIX_NO_WHIPTAIL:-}" ] || ! command -v whiptail >/dev/null 2>&1; then
     exec "$WELCOME"
 fi

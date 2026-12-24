@@ -18,6 +18,12 @@ err() { printf "\n\033[1;31m[✗] %s\033[0m\n" "$*"; }
 error_exit() { err "$*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || error_exit "missing dependency: $1"; }
 
+# Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
+# background, magenta borders, cyan titles and highlights. Keep this line the
+# same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
+# others: docs/installer-palette.html in the AEGIX_AGENTIC notebook.
+export NEWT_COLORS="${NEWT_COLORS:-root=lightgray,black window=lightgray,black border=brightmagenta,black title=brightcyan,black textbox=lightgray,black listbox=lightgray,black actsellistbox=black,cyan button=black,cyan compactbutton=cyan,black entry=white,blue shadow=gray,black}"
+
 ### >>> keyboard helpers (tested by tools/tests/test-install-keyboard.sh)
 # The keyboard is chosen first: every password typed after this, and the disk
 # password prompt at every boot, depends on it.

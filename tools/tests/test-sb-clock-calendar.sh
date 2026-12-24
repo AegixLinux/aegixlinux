@@ -21,7 +21,8 @@ fake xdotool 'case "$1" in
   windowmove) echo "$*" >> "$T/move.log" ;;
 esac'
 : > "$T/move.log"
-click() { PATH="$FAKE_BIN:$PATH" XDG_RUNTIME_DIR="$T/run" timeout 5 sh -c "$block
+# No wallpaper colours here (XDG_CACHE_HOME is empty): this file tests open and close.
+click() { PATH="$FAKE_BIN:$PATH" XDG_RUNTIME_DIR="$T/run" XDG_CACHE_HOME="$T/run" timeout 5 sh -c "$block
 calendar_toggle" < /dev/null > "$T/out" 2>&1; rc=$?; sleep 0.3; }
 pid() { cat "$T/run/aegix-calendar.pid" 2>/dev/null; }
 alive() { [ -n "$(pid)" ] && kill -0 "$(pid)" 2>/dev/null; }
