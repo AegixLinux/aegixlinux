@@ -91,8 +91,8 @@ ok "does not power off"                    '[ ! -s "$T/poweroff.log" ]'
 echo "wired into install.sh"
 ok "old closing lines are gone"            '! grep -qF "Run: poweroff" "$INSTALL" && ! grep -qF "log \"Syncing and unmounting" "$INSTALL" && ! grep -qF "log \"Fixing fstab" "$INSTALL"'
 ok "status is read before unmounting"      '
-  a=$(grep -n "^read_desktop_status /mnt/root/barbs-status" "$INSTALL" | cut -d: -f1)
+  a=$(grep -n "^desktop_stage /mnt\$" "$INSTALL" | cut -d: -f1)
   b=$(grep -n "^umount -R /mnt" "$INSTALL" | cut -d: -f1)
-  [ -n "$a" ] && [ "$a" -lt "$b" ]'
+  [ -n "$a" ] && [ "$a" -lt "$b" ] && grep -q "read_desktop_status \"\$target/root/barbs-status\"" "$INSTALL"'
 ok "install.sh still parses"               'bash -n "$INSTALL"'
 finish

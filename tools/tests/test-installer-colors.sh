@@ -21,7 +21,7 @@ for f in $FILES; do
     ok "$f keeps a palette you set yourself"   '[ "$(colors_of '"$f"' "root=white,blue")" = "root=white,blue" ]'
 done
 ln() { grep -n -- "$2" "$LO/$1" | head -n 1 | cut -d: -f1; }
-ok "install.sh sets it before any screen, demo included" '[ "$(ln root/install.sh "^export NEWT_COLORS=")" -lt "$(ln root/install.sh "== \"--demo\"")" ] && [ "$(ln root/install.sh "^export NEWT_COLORS=")" -lt "$(ln root/install.sh "^choose_keyboard\$")" ]'
+ok "install.sh sets it before any screen, demo included" '[ "$(ln root/install.sh "^export NEWT_COLORS=")" -lt "$(ln root/install.sh "== \"--demo\"")" ] && [ "$(ln root/install.sh "^export NEWT_COLORS=")" -lt "$(ln root/install.sh "then choose_keyboard; fi\$")" ]'
 ok "aegix-wifi sets it before its first screen"   '[ "$(ln root/aegix-wifi "^export NEWT_COLORS=")" -lt "$(ln root/aegix-wifi "^if ! has_wifi")" ]'
 ok "the Welcome box sets it before it draws"      '[ "$(ln usr/local/bin/aegix-live-start "^export NEWT_COLORS=")" -lt "$(ln usr/local/bin/aegix-live-start "whiptail --title")" ]'
 valid="black red green brown blue magenta cyan lightgray gray brightred brightgreen yellow brightblue brightmagenta brightcyan white"

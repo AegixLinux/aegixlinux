@@ -52,7 +52,7 @@ ok "a name that is not a username is refused"   '[ $rc = 0 ] && ! grep -q -- "--
 
 echo "wired in"
 ok "runs only when chosen, after the desktop stage" '
-  b=$(grep -n "bash /root/barbs.sh" "$INSTALL" | head -n 1 | cut -d: -f1)
+  b=$(grep -n "^desktop_stage /mnt" "$INSTALL" | head -n 1 | cut -d: -f1)
   a=$(grep -nE "^if \[\[ \"\\\\\\\$\{AUTOLOGIN\}\" == \"yes\" \]\]; then enable_autologin" "$INSTALL" | head -n 1 | cut -d: -f1)
   [ -n "$a" ] && [ "$a" -gt "$b" ]'
 ok "helper is carried into the new system"      'grep -qF "\$(declare -f enable_autologin)" "$INSTALL"'

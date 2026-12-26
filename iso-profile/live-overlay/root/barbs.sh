@@ -127,6 +127,57 @@ status_on_exit() {
 }
 ### <<< status helpers
 
+### >>> resume helpers (tested by tools/tests/test-install-recovery.sh)
+# Under install.sh this script can be run again after a lost connection or a
+# failure. Finished programs are recorded here and skipped the next time.
+BARBS_DONE="${BARBS_DONE:-/root/barbs-done}"
+already_done() { [ -n "${BARBS_USER:-}" ] && grep -qxF -- "$1" "$BARBS_DONE" 2>/dev/null; }
+mark_done() { [ -z "${BARBS_USER:-}" ] || printf '%s\n' "$1" >> "$BARBS_DONE"; }
+
+# Same check as is_online in install.sh (a test compares them).
+net_online() {
+  local body
+  if body="$(curl -sS -m 6 http://ping.archlinux.org/nm-check.txt 2>/dev/null)"; then
+    [[ "$body" == "NetworkManager is online"* ]]
+    return
+  fi
+  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1
+}
+
+# net_back: true when the internet works, or comes back within half a minute.
+net_back() {
+    local waited=0
+    while ! net_online; do
+        [ "$waited" -lt "${AEGIX_NET_WAIT:-30}" ] || return 1
+        whiptail --title "${BOX_TITLE:-}" --infobox "The internet connection dropped. Waiting for it to come back..." 8 70
+        sleep 1; waited=$((waited + 1))
+    done
+}
+
+# install_program TAG PROGRAM COMMENT
+install_program() {
+    case "$1" in
+        "A") aur_repo_install "$2" "$3" ;;
+        "G") git_make_install "$2" "$3" ;;
+        "P") pip_install "$2" "$3" ;;
+        *) official_repo_install "$2" "$3" ;;
+    esac
+}
+
+# stop_offline N: the internet is gone at program N. Record what is missing and
+# end with 75, which tells install.sh to open the Wi-Fi step and run us again.
+stop_offline() {
+    local t p rest
+    while IFS=, read -r t p rest; do
+        already_done "$t,$p" && continue
+        failed_packages+=("NOT YET: $p")
+        log_message "NOT INSTALLED (no internet): $p" >> "${ERROR_LOG}"
+    done < <(tail -n "+$1" "${PROGRAMS_CSV}")
+    log_message "The internet connection was lost. Stopping here."
+    exit 75
+}
+### <<< resume helpers
+
 #==============================================================================
 # PACKAGE MANAGEMENT FUNCTIONS
 #==============================================================================
@@ -309,13 +360,30 @@ installation_loop() {
             comment="$(echo "$comment" | sed -E "s/(^\"|\"$)//g")"
         fi
 
-        # Try to install, continue on failure but track it
+        already_done "$tag,$program" && continue
+
         case "$tag" in
-            "A") aur_repo_install "$program" "$comment" || failed_packages+=("AUR: $program") ;;
-            "G") git_make_install "$program" "$comment" || failed_packages+=("GIT: $program") ;;
-            "P") pip_install "$program" "$comment" || failed_packages+=("PIP: $program") ;;
-            *) official_repo_install "$program" "$comment" || failed_packages+=("OFFICIAL: $program") ;;
+            "A") kind="AUR" ;;
+            "G") kind="GIT" ;;
+            "P") kind="PIP" ;;
+            *) kind="OFFICIAL" ;;
         esac
+
+        # Try to install, continue on failure but track it. When the failure is
+        # a lost connection, every program after it would fail too: wait for
+        # the internet, or stop so install.sh can bring it back.
+        if install_program "$tag" "$program" "$comment"; then
+            mark_done "$tag,$program"
+        elif [ -n "${BARBS_USER:-}" ] && ! net_online; then
+            net_back || stop_offline "$n"
+            if install_program "$tag" "$program" "$comment"; then
+                mark_done "$tag,$program"
+            else
+                failed_packages+=("$kind: $program")
+            fi
+        else
+            failed_packages+=("$kind: $program")
+        fi
     done < "${PROGRAMS_CSV}"
 
     log_message "========================================" | tee -a "${INSTALL_LOG}"
@@ -477,7 +545,8 @@ configure_24hour_time() {
     # Only adopt the 24-hour locale if it actually exists now. A missing
     # LC_TIME costs 12-hour clocks; a broken one costs the whole desktop.
     if locale -a 2>/dev/null | grep -qi '^en_DK\.utf8$'; then
-        echo "LC_TIME=en_DK.UTF-8" >> /etc/locale.conf
+        grep -qx "LC_TIME=en_DK.UTF-8" /etc/locale.conf 2>/dev/null ||
+            echo "LC_TIME=en_DK.UTF-8" >> /etc/locale.conf
         log_message "System configured to use 24-hour time format"
     else
         log_message "WARNING: en_DK.UTF-8 unavailable; leaving LC_TIME unset" | tee -a "${ERROR_LOG}"

@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Tests for recovering from a failed or interrupted install: the failure menu
+# (Try again, View log, Command line), pausing on lost internet, and resuming
+# the desktop stage without starting over.
+# Usage: ./test-install-recovery.sh </dev/null   (exit 0 = all asserts pass)
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LO="$HERE/../../iso-profile/live-overlay"
+INSTALL="$LO/root/install.sh"; BARBS="$LO/root/barbs.sh"
+. "$HERE/lib/fake-tui.sh"
+blk() { awk "/^### >>> $1/,/^### <<< $1/" "$2"; }
+kb="$(blk 'keyboard helpers' "$INSTALL")"; fin="$(blk 'finish helpers' "$INSTALL")"
+prog="$(blk 'progress helpers' "$INSTALL")"; gui="$(blk 'guided questions' "$INSTALL")"
+prm="$(blk 'prompt helpers' "$INSTALL")"
+ok "install.sh has the recovery functions" 'grep -q "^failure_menu()" <<< "$prog" && grep -q "^desktop_stage()" <<< "$prog" && grep -q "^install_base()" <<< "$prog"'
+
+fake umount 'echo "umount $*" >> "$T/calls"'
+fake cryptsetup 'echo "cryptsetup $*" >> "$T/calls"'
+# net N: offline for the next N checks. picker RC: what the Wi-Fi step returns.
+net() { echo "$1" > "$T/net"; }
+# p CODE: run CODE with the helpers loaded and a fake network.
+p() {
+    : > "$T/screen"; : > "$T/log"; : > "$T/calls"
+    env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_INSTALL_NOTES="$T/log" AEGIX_TICK=1 AEGIX_NET_WAIT=1 ${PENV:-} timeout 20 env --default-signal=INT bash -c "
+        set -euo pipefail; IFS=\$'\n\t'
+        log() { echo \"LOG: \$*\"; }; err() { echo \"ERR: \$*\"; }; warn() { echo \"WARN: \$*\"; }
+        error_exit() { err \"\$*\"; exit 1; }
+        is_online() { local n; n=\$(cat '$T/net'); (( n == 0 )) && return 0; echo \$((n-1)) > '$T/net'; return 1; }
+        ensure_online() { echo wifi-step >> '$T/calls'; echo 'WIFI SCREEN'; [ ! -e '$T/stop' ] || exit 1; echo 0 > '$T/net'; }
+        carry_wifi_profile() { echo \"carry \$1\" >> '$T/calls'; }
+        $kb
+        $prm
+        $gui
+        $fin
+        $prog
+        $1" < /dev/null > "$T/screen" 2>&1
+    rc=$?
+}
+net 0
+
+echo "failure menu, steps 1 to 3"
+printf '#!/bin/bash\necho "restarted retry=$AEGIX_RETRY disk=$selected_device user=$NEWUSER pass=$USERPASS root=$ROOTPASS luks=$LUKS_PASS host=$GQ_HOST tz=$HOST_TZ keys=$KEYMAP/$XKB_LAYOUT mode=$PASSWORD_MODE auto=$AUTOLOGIN" > "$T/restarted"\n' > "$T/self"
+answers='selected_device=/dev/sdz NEWUSER=sam USERPASS="a b\$c" ROOTPASS=r LUKS_PASS=l GQ_HOST=box HOST_TZ=Asia/Bangkok KEYMAP=de-latin1 XKB_LAYOUT=de XKB_VARIANT= XKB_OPTIONS= PASSWORD_MODE=separate AUTOLOGIN=no ROOT_MAPPER_NAME=cryptroot;'
+broken='quiet_start; stage 2 "Installing the base system"; echo "error: disk full"; false'
+tui_script '0|retry'
+p "INSTALL_SELF='$T/self'; $answers $broken"
+ok "the menu offers all three ways on" 'tui_saw "Try again" && tui_saw "View log" && tui_saw "Command line"'
+ok "Try again restarts with every answer kept" 'grep -qxF "restarted retry=1 disk=/dev/sdz user=sam pass=a b\$c root=r luks=l host=box tz=Asia/Bangkok keys=de-latin1/de mode=separate auto=no" "$T/restarted"'
+ok "after letting go of the disk" 'grep -q "umount -R /mnt" "$T/calls" && grep -q "cryptsetup close cryptroot" "$T/calls"'
+ok "no password reaches the log" '! grep -qF "a b\$c" "$T/log"'
+rm -f "$T/restarted"; tui_script '0|log' '0|shell'
+p "INSTALL_SELF='$T/self'; $answers $broken"
+ok "View log shows the log, then the menu again" 'tui_saw "--textbox" && [ "$(grep -c "Try again" "$FAKE_TUI_LOG")" = 2 ]'
+ok "Command line stops with a failure and says how to go on" '[ $rc != 0 ] && [ ! -e "$T/restarted" ] && grep -q "sh install.sh" "$T/screen"'
+tui_script '0|shell'; p "INSTALL_SELF='$T/nope'; $answers $broken"
+ok "no Try again when the script cannot be started again" '! tui_saw "Try again" && tui_saw "Command line"'
+net 9; tui_script '0|shell'; p "INSTALL_SELF='$T/self'; $answers $broken"
+ok "names lost internet as the likely cause" 'tui_saw "internet connection"'
+net 0; tui_script '0|shell'; p "INSTALL_SELF='$T/self'; $answers quiet_start; stage 1 x; echo 'Input/output error'; false"
+ok "names a disk problem as the likely cause" 'tui_saw "problem with the disk"'
+
+echo "back at the summary"
+tui_script '0|' '0|'
+AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC PASSWORD_MODE=separate \
+  p 'guided_questions; echo "go $HOSTNAME $NEWUSER $PASSWORD_MODE"; env | grep -E "^(USERPASS|ROOTPASS|LUKS_PASS)=" && echo LEAKED || true'
+ok "a retry opens on the summary, not the first question" 'head -n 1 "$FAKE_TUI_LOG" | grep -q "Ready to install" && grep -qxF "go box sam separate" "$T/screen"'
+ok "and still asks before erasing" 'tui_saw "Last check"'
+ok "the passwords do not stay in the environment" '! grep -q LEAKED "$T/screen"'
+
+echo "lost internet, base system"
+fake basestrap 'echo "basestrap $*" >> "$T/calls"; n=$(cat "$T/bs"); echo $((n-1)) > "$T/bs"; [ "$n" -le 0 ]'
+echo 1 > "$T/bs"; net 9; tui_script ''
+p 'quiet_start; install_base base linux; quiet_stop; echo finished'
+ok "pauses for the Wi-Fi step, then carries on" '[ "$(grep -v umount "$T/calls" | tr "\n" ";")" = "basestrap /mnt base linux;wifi-step;basestrap /mnt base linux;" ] && grep -qxF finished "$T/screen"'
+ok "the Wi-Fi step is on the screen, not in the log" 'grep -q "WIFI SCREEN" "$T/screen" && ! grep -q "WIFI SCREEN" "$T/log"'
+echo 9 > "$T/bs"; net 0; tui_script '0|shell'; p 'quiet_start; install_base base; echo finished'
+ok "a failure with working internet gets one more go, then the menu" '[ "$(grep -c basestrap "$T/calls")" = 2 ] && ! grep -q wifi-step "$T/calls" && tui_saw "The install stopped" && [ $rc != 0 ]'
+echo 9 > "$T/bs"; net 9; touch "$T/stop"; tui_script '0|shell'; p 'quiet_start; install_base base; echo finished'; rm "$T/stop"
+ok "stopping at the Wi-Fi step leads to the menu" 'tui_saw "The install stopped" && ! grep -q finished "$T/screen"'
+
+echo "desktop stage"
+mkdir -p "$T/mnt/root"; touch "$T/mnt/root/barbs.sh"
+# Each run takes the next line of $T/runs: "exit code|desktop state|failed"
+fake artix-chroot 'echo "desktop-run" >> "$T/calls"; l="$(head -n 1 "$T/runs")"; sed -i 1d "$T/runs"; IFS="|" read -r c s f <<< "$l"; [ -n "$s" ] && printf "desktop=%s\nfailed=%s\n" "$s" "$f" > "$T/mnt/root/barbs-status"; [ "$c" = int ] && { kill -INT $PPID; sleep 0.3; exit 130; }; exit "$c"'
+d() { printf '%s\n' "$@" > "$T/runs"; p "ROOT_MAPPER_NAME=cryptroot; quiet_start; desktop_stage '$T/mnt'; quiet_stop; echo \"end \$DESKTOP_STATE \$DESKTOP_FAILED gave_up=\$DESKTOP_GAVE_UP\""; }
+net 0; tui_script ''; d '0|ok|2'
+ok "a good run just finishes" 'grep -qxF "end ok 2 gave_up=0" "$T/screen" && ! tui_saw "Try again"'
+tui_script '0|retry'; d '1||' '0|ok|0'
+ok "Try again runs only the desktop stage again" 'grep -qxF "end ok 0 gave_up=0" "$T/screen" && [ "$(grep -c desktop-run "$T/calls")" = 2 ]'
+ok "nothing is unmounted or erased for it" '! grep -qE "umount|cryptsetup" "$T/calls"'
+ok "and the menu says so" 'tui_saw "Nothing will be erased"'
+tui_script '0|shell'; d '1||'
+ok "Command line gives up on the desktop" 'grep -qxF "end incomplete 0 gave_up=1" "$T/screen"'
+net 0; tui_script ''; d '75|incomplete|40' '0|ok|0'
+ok "lost internet resumes by itself, no menu" 'grep -qxF "end ok 0 gave_up=0" "$T/screen" && ! tui_saw "Try again" && grep -q wifi-step "$T/calls"'
+ok "the network joined on the way goes to the new system" 'grep -qF "carry $T/mnt" "$T/calls"'
+net 9; tui_script ''; d '1||' '0|ok|0'
+ok "an early failure while offline is a pause too" 'grep -q wifi-step "$T/calls" && ! tui_saw "Try again" && grep -qxF "end ok 0 gave_up=0" "$T/screen"'
+touch "$T/stop"; net 9; tui_script '0|shell'; d '75|ok|12'; rm "$T/stop"
+ok "a usable desktop can be finished without the rest" 'tui_saw "Finish without the rest" && grep -qxF "end ok 12 gave_up=0" "$T/screen"'
+net 0; tui_script '0|shell'; d '75|incomplete|1' '75|incomplete|1' '75|incomplete|1' '75|incomplete|1' '75|incomplete|1' '75|incomplete|1' '75|incomplete|1' '75|incomplete|1'
+ok "a connection that never settles cannot loop for ever" 'tui_saw "Try again" && grep -q "gave_up=1" "$T/screen"'
+net 0; tui_script '0|retry'; d 'int|ok|0' '0|ok|0'
+ok "Ctrl+C in the desktop stage offers to carry on" 'tui_saw "Try again" && grep -qxF "end ok 0 gave_up=0" "$T/screen"'
+mkdir -p "$T/mnt/var/lib/pacman"; touch "$T/mnt/var/lib/pacman/db.lck"; tui_script ''; d '0|ok|0'
+ok "a lock left by a killed package manager is cleared" '[ ! -e "$T/mnt/var/lib/pacman/db.lck" ]'
+rm -f "$T/restarted"; tui_script '0|retry'; p "INSTALL_SELF='$T/self'; $answers quiet_start; stage 1 x; kill -INT \$\$; sleep 1; echo not-reached"
+ok "Try again works after Ctrl+C in the early steps" '[ -e "$T/restarted" ] && ! grep -q not-reached "$T/log"'
+rm -f "$T/restarted"; tui_script '0|shell'; p "INSTALL_SELF='$T/self'; $answers quiet_start; BASE_READY=1; false"
+ok "Try again never starts over once the base system is done" '! tui_saw "Try again" && [ ! -e "$T/restarted" ]'
+PENV="AEGIX_TUI_FORCE=0" d '1||'
+ok "without dialogs it reports and ends" 'grep -qxF "end incomplete 0 gave_up=1" "$T/screen"'
+
+echo "barbs.sh: noticing and resuming"
+rb="$(blk 'resume helpers' "$BARBS")"
+ok "barbs.sh has the resume helpers" '[ -n "$rb" ]'
+loop="$(awk '/^installation_loop\(\)/,/^}/' "$BARBS")"
+printf '%s\n' ',one,"1"' 'A,two,"2"' 'G,https://x/three.git,"3"' ',four,"4"' > "$T/list.csv"
+# b OFFLINE_AT: run the loop; package OFFLINE_AT fails and the network is gone
+b() {
+    : > "$T/inst"; : > "$T/err"
+    env PATH="$FAKE_BIN:$PATH" BARBS_USER="${BU-sam}" AEGIX_NET_WAIT=1 timeout 20 bash -c "
+        set -e
+        LOG_FILE=$T/l ERROR_LOG=$T/err INSTALL_LOG=$T/i PROGRAMS_CSV=$T/work.csv user_programs_to_install=$T/list.csv
+        BARBS_DONE='$T/done' failed_packages=()
+        log_message() { echo \"\$1\"; }; pacman() { :; }; whiptail() { :; }
+        one() { echo \"\$1\" >> '$T/inst'; [ \"\$1\" != '$1' ] || { [ -e '$T/up' ] && return 1; touch '$T/down'; return 1; }; }
+        official_repo_install() { one \"\$1\"; }; aur_repo_install() { one \"\$1\"; }; git_make_install() { one \"\$1\"; }; pip_install() { one \"\$1\"; }
+        $rb
+        net_online() { [ ! -e '$T/down' ]; }
+        $loop
+        trap 'echo \"failed=\${#failed_packages[@]}\"' EXIT
+        installation_loop; echo completed" > "$T/screen" 2>&1
+    rc=$?
+}
+rm -f "$T/done" "$T/down"; b two
+ok "stops at the first package after the internet goes" '[ $rc = 75 ] && [ "$(tail -n 1 "$T/inst")" = two ] && ! grep -q completed "$T/screen"'
+ok "counts what is still missing"                      'grep -qx "failed=3" "$T/screen" && grep -q four "$T/err"'
+rm -f "$T/down"; b none
+ok "the next run skips what is finished"               '[ $rc = 0 ] && [ "$(tr "\n" " " < "$T/inst")" = "two https://x/three.git four " ] && grep -q completed "$T/screen"'
+rm -f "$T/done"; touch "$T/up"; b two
+ok "a broken package with working internet is just skipped" '[ $rc = 0 ] && grep -qx "failed=1" "$T/screen" && [ "$(wc -l < "$T/inst")" = 4 ]'
+b none; ok "and tried again on the next run"           '[ "$(cat "$T/inst")" = two ]'
+BU="" b none; ok "BARBS on its own never skips"        '[ "$(wc -l < "$T/inst")" = 4 ]'
+ok "both scripts judge the internet the same way"      '[ "$(awk "/^is_online\(\)/,/^}/" "$INSTALL" | tail -n +2 | tr -d " \n")" = "$(awk "/^net_online\(\)/,/^}/" "$BARBS" | tail -n +2 | tr -d " \n")" ]'
+
+echo "wired into install.sh"
+ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }
+ok "base, desktop, login, finish run in order" '[ "$(ln "^install_base ")" -lt "$(ln "^artix-chroot /mnt")" ] && [ "$(ln "^artix-chroot /mnt")" -lt "$(ln "^desktop_stage /mnt")" ] && [ "$(ln "^desktop_stage /mnt")" -lt "$(ln "^enable_keyring_login\$")" ] && [ "$(ln "^enable_keyring_login\$")" -lt "$(ln "^finish_screen \"\$DESKTOP_STATE\"")" ]'
+ok "files parse" 'bash -n "$INSTALL" && bash -n "$BARBS"'
+finish

@@ -36,10 +36,18 @@ turns off. When it is fully off, unplug the USB stick, then turn it back on.
 
 ## If something goes wrong
 
-Installer output scrolls past, but the desktop stage keeps logs:
+If the internet drops, the installer pauses, helps you reconnect, and carries
+on by itself.
 
-    /root/barbs-errors.log     # anything that failed to install
-    /root/barbs-output.log     # full output
+If a step fails, a box says which one and offers:
 
-Bring those to https://aegixlinux.org or the issue tracker and they will tell
-us exactly what broke.
+- Try again. In the first three steps this goes back to the summary with your
+  answers kept, and the disk is prepared again. In the desktop step it carries
+  on where it stopped: nothing is erased, finished programs are skipped.
+- View log. The full log is /root/aegix-install.log, and is kept on the new
+  system as /var/log/aegix-install.log.
+- Command line.
+
+Programs that could not be installed are listed on the new system in
+/root/barbs-errors.log. Bring these files to https://aegixlinux.org or the
+issue tracker and they will tell us exactly what broke.

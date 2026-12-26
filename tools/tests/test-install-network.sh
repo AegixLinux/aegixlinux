@@ -93,9 +93,9 @@ ok "unreadable profile: warning, no failure"   '[ $rc = 0 ] && grep -q "^WARN:" 
 echo "wired into install.sh"
 ok "old hard stop is gone"                     '! grep -qF "error_exit \"No internet connection detected\"" "$INSTALL"'
 ok "gate runs after the keyboard, before packages" '
-  k=$(grep -n "^choose_keyboard\$" "$INSTALL" | cut -d: -f1); e=$(grep -n "^ensure_online\$" "$INSTALL" | cut -d: -f1)
+  k=$(grep -n "then choose_keyboard; fi\$" "$INSTALL" | cut -d: -f1); e=$(grep -n "^ensure_online\$" "$INSTALL" | cut -d: -f1)
   p=$(grep -n "pacman -Sy --noconfirm parted" "$INSTALL" | head -n 1 | cut -d: -f1); [ "$k" -lt "$e" ] && [ "$e" -lt "$p" ]'
 ok "profile is carried after the base install" '
-  b=$(grep -n "^basestrap /mnt" "$INSTALL" | cut -d: -f1); c=$(grep -n "^carry_wifi_profile /mnt\$" "$INSTALL" | cut -d: -f1); [ "$b" -lt "$c" ]'
+  b=$(grep -n "^install_base " "$INSTALL" | cut -d: -f1); c=$(grep -n "^carry_wifi_profile /mnt\$" "$INSTALL" | cut -d: -f1); [ "$b" -lt "$c" ]'
 ok "install.sh still parses"                   'bash -n "$INSTALL"'
 finish

@@ -49,7 +49,7 @@ ok "no login file: no failure"                  '[ $rc = 0 ]'
 
 echo "wired in"
 ok "runs after the desktop stage installed the module" '
-  b=$(grep -n "bash /root/barbs.sh" "$INSTALL" | head -n 1 | cut -d: -f1)
+  b=$(grep -n "^desktop_stage /mnt" "$INSTALL" | head -n 1 | cut -d: -f1)
   k=$(grep -n "^enable_keyring_login\$" "$INSTALL" | head -n 1 | cut -d: -f1)
   [ -n "$k" ] && [ "$k" -gt "$b" ]'
 ok "helper is carried into the new system"      'grep -qF "\$(declare -f enable_keyring_login)" "$INSTALL"'

@@ -135,7 +135,7 @@ ok "Ctrl+C, hang-up and kill share that trap"   'grep -q "trap .exit 130. INT TE
 echo "wired into install.sh"
 ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }
 ok "output is hidden only after the questions" '[ "$(ln "^quiet_start\$")" -gt "$(ln "prompt_password LUKS_PASS")" ] && [ "$(ln "^quiet_start\$")" -gt "$(grep -n "^  guided_questions\$" "$INSTALL" | tail -n 1 | cut -d: -f1)" ]'
-ok "four steps in order"                       '[ "$(ln "^stage 1 ")" -lt "$(ln "^stage 2 ")" ] && [ "$(ln "^stage 2 ")" -lt "$(ln "^basestrap /mnt")" ] && [ "$(ln "^basestrap /mnt")" -lt "$(ln "^stage 3 ")" ] && [ "$(ln "^stage 3 ")" -lt "$(ln "^artix-chroot /mnt")" ]'
+ok "four steps in order"                       '[ "$(ln "^stage 1 ")" -lt "$(ln "^stage 2 ")" ] && [ "$(ln "^stage 2 ")" -lt "$(ln "^install_base ")" ] && [ "$(ln "^install_base ")" -lt "$(ln "^stage 3 ")" ] && [ "$(ln "^stage 3 ")" -lt "$(ln "^artix-chroot /mnt")" ]'
 ok "the screen is restored before the finish screen" '[ "$(ln "^quiet_stop\$")" -lt "$(ln "^finish_screen \"\$DESKTOP_STATE\"")" ]'
 ok "the battery is checked before the questions" '[ "$(ln "^battery_warning\$")" -lt "$(ln "^USE_LUKS=y")" ]'
 ok "the disk is released before it is prepared" '[ "$(ln "^release_target\$")" -gt "$(ln "^stage 1 ")" ] && [ "$(ln "^release_target\$")" -lt "$(ln "parted -s -a optimal")" ]'

@@ -24,6 +24,9 @@ case "${1:-}" in
   *) echo "install.sh: unknown option: $1 (the only option is --demo)" >&2; exit 2 ;;
 esac
 
+# Where this script is, so a failed install can start it again ("Try again").
+INSTALL_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true)"
+
 # Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
 # background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
 # same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
@@ -354,12 +357,12 @@ prompt_password() {
 # time zone, then a review. Nothing is erased until the last "Erase and
 # install". Back (or Escape) always returns to the step before.
 ZONEINFO_DIR="${AEGIX_ZONEINFO:-/usr/share/zoneinfo}"
-PASSWORD_MODE=one
+PASSWORD_MODE="${PASSWORD_MODE:-one}"
 # yes: after the disk password, go straight to the desktop. no: ask to log in.
 AUTOLOGIN="${AUTOLOGIN:-yes}"
-GQ_HOST=aegix
-DISK_LABEL=""
-DISK_SHORT=""
+GQ_HOST="${GQ_HOST:-aegix}"
+DISK_LABEL="${DISK_LABEL:-}"
+DISK_SHORT="${DISK_SHORT:-}"
 
 gq() { local t="$1"; shift; whiptail --backtitle "Aegix Linux installer" --title "$t" "$@" 3>&1 1>&2 2>&3; }
 gq_msg() { whiptail --backtitle "Aegix Linux installer" --title "$1" --msgbox -- "$2" 13 70 1>&2; }
@@ -613,6 +616,12 @@ disk password. What should happen after that?" 13 70 2 \
 guided_questions() {
   local steps=(pick_disk ask_username ask_passwords ask_hostname ask_timezone review) i=0 rc
   NEWUSER="${NEWUSER:-}"; HOST_TZ="${HOST_TZ:-}"; selected_device="${selected_device:-}"
+  # "Try again" after a failure: the answers are all here (see retry_install),
+  # so open on the summary. The passwords leave the environment at once.
+  if [[ "${AEGIX_RETRY:-0}" == 1 && -n "$selected_device" && -n "$NEWUSER" && -n "${LUKS_PASS:-}" ]]; then
+    export -n USERPASS ROOTPASS LUKS_PASS
+    i=$((${#steps[@]} - 1))
+  fi
   while (( i < ${#steps[@]} )); do
     rc=0
     "${steps[$i]}" || rc=$?
@@ -720,6 +729,7 @@ QUIET=0
 CURRENT_STAGE=""
 TICKER_PID=""
 STAGE_TOTAL=4
+INSTALL_SELF="${INSTALL_SELF:-}"
 POWER_DIR="${AEGIX_POWER_DIR:-/sys/class/power_supply}"
 
 # battery_warning: a laptop on battery may not last a 20 to 60 minute install.
@@ -748,7 +758,7 @@ then press Enter." 12 68 || true
 box_term() { if [[ "${TERM:-}" == "linux" ]]; then echo linux; else echo ansi; fi; }
 
 stage_box() {
-  TERM="$(box_term)" whiptail --backtitle "Aegix Linux installer" --title "Step $1 of $STAGE_TOTAL" --infobox -- "$2" 10 68 >&3 2>/dev/null || true
+  TERM="$(box_term)" whiptail --backtitle "Aegix Linux installer" --title "$( [[ "$1" == paused ]] && echo "Paused" || echo "Step $1 of $STAGE_TOTAL" )" --infobox -- "$2" 10 68 >&3 2>/dev/null || true
 }
 
 # release_target: let go of the disk being installed to. Needed after a failed
@@ -801,23 +811,160 @@ You do not need to do anything."
   return 0
 }
 
+# on_screen COMMAND...: run something the person must see and answer, while
+# the technical output is going to the log.
+on_screen() { if (( QUIET )); then "$@" 1>&3 2>&4; else "$@"; fi; }
+
+clean_log() { sed 's/\x1b\[[0-9;]*m//g; s/\r/\n/g' "$INSTALL_NOTES" 2>/dev/null | grep -v '^[[:space:]]*$' || true; }
+
+# likely_cause: a plain sentence about what probably went wrong, or nothing.
+likely_cause() {
+  if declare -F is_online >/dev/null && ! is_online; then
+    echo "The internet connection seems to be down."
+  elif clean_log | tail -n 40 | grep -qiE 'input/output error|I/O error|no space left|read-only file system'; then
+    echo "There may be a problem with the disk."
+  fi
+}
+
+# failure_menu TITLE TEXT RETRY(yes|no) [LEAVE_LABEL]: returns 0 for Try again,
+# 1 for the command line (also Escape, or when there are no dialogs).
+failure_menu() {
+  local title="$1" text="$2" retry="$3" leave="${4:-Command line}" rows=() choice rc cause tmp
+  tui_available || return 1
+  cause="$(likely_cause)"
+  if [[ "$retry" == "yes" ]]; then rows+=(retry "Try again"); fi
+  rows+=(log "View log" shell "$leave")
+  while :; do
+    rc=0
+    choice="$(whiptail --backtitle "Aegix Linux installer" --title "$title" --notags --ok-button "Choose" --nocancel \
+      --menu -- "$text${cause:+
+$cause}
+
+The last lines of the log:
+
+$(clean_log | tail -n 4 | cut -c1-68)
+
+The full log is $INSTALL_NOTES" 23 76 3 "${rows[@]}" 3>&1 1>&2 2>&3)" || rc=$?
+    [[ "$rc" == 0 ]] || return 1
+    case "$choice" in
+      retry) return 0 ;;
+      log)
+        tmp="$(mktemp)"; clean_log | tail -n 400 > "$tmp"
+        whiptail --backtitle "Aegix Linux installer" --title "Install log (arrows scroll; Tab, then Enter, to go back)" --scrolltext --textbox -- "$tmp" 23 78 || true
+        rm -f "$tmp" ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+# retry_install: start this script again with the answers kept. It opens on the
+# summary, where they can be changed. Used while nothing worth keeping is on
+# the disk; the passwords travel in the environment, which only root can read.
+retry_install() {
+  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT NEWUSER USERPASS ROOTPASS LUKS_PASS
+  export GQ_HOST HOST_TZ PASSWORD_MODE AUTOLOGIN KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS
+  cd /
+  exec bash "$INSTALL_SELF"
+}
+
+# pause_for_internet: wait a little for a dropped connection, then open the
+# Wi-Fi step. Returns 1 when the person chose to stop there.
+pause_for_internet() {
+  local waited=0 rc=0
+  ticker_stop
+  note "the internet connection was lost; paused"
+  while ! is_online && (( waited < ${AEGIX_NET_WAIT:-15} )); do
+    if (( QUIET )); then stage_box 'paused' "The internet connection dropped.
+
+Waiting for it to come back..."; fi
+    sleep 1; waited=$((waited + 1))
+  done
+  # In a subshell: choosing "Stop" in there must not end the installer.
+  ( trap - EXIT; on_screen ensure_online ) || rc=$?
+  if (( rc == 0 )); then note "back online; carrying on"; return 0; fi
+  return 1
+}
+
+# install_base PACKAGE...: the base system, pausing when the internet goes.
+install_base() {
+  local tries=0
+  until basestrap /mnt "$@"; do
+    if is_online; then
+      # The connection may have dropped and come back: one more go.
+      tries=$((tries + 1))
+      (( tries < 2 )) || error_exit "Could not install the base system"
+    else
+      pause_for_internet || error_exit "No internet connection"
+    fi
+    rm -f /mnt/var/lib/pacman/db.lck   # left behind if pacman was killed
+    stage 2 "Installing the base system" tick
+  done
+}
+
+# desktop_stage TARGET: run barbs.sh in the new system. The base system is
+# finished by now, so nothing here erases anything: after a failure or a lost
+# connection this stage alone runs again, and barbs.sh skips what is done.
+# Sets DESKTOP_STATE, DESKTOP_FAILED, and DESKTOP_GAVE_UP=1 when the person
+# left for the command line without a usable desktop.
+BASE_READY=0
+DESKTOP_GAVE_UP=0
+desktop_stage() {
+  local target="$1" rc pauses=0 text leave
+  BASE_READY=1; DESKTOP_GAVE_UP=0; DESKTOP_STATE=incomplete; DESKTOP_FAILED=0
+  if [[ ! -f "$target/root/barbs.sh" ]]; then note "barbs.sh is missing: no desktop"; return 0; fi
+  # Ctrl+C stops barbs.sh and leads to the menu below, not out of the installer.
+  trap 'DESKTOP_INT=1' INT
+  while :; do
+    stage 4 "Setting up your desktop"
+    DESKTOP_INT=0; rc=0
+    # A package manager that was killed leaves its lock behind, and every
+    # later install would fail on it. Nothing else uses this one.
+    rm -f "$target/root/barbs-status" "$target/var/lib/pacman/db.lck"
+    artix-chroot "$target" /bin/bash -c 'bash /root/barbs.sh </dev/null' || rc=$?
+    read_desktop_status "$target/root/barbs-status"
+    note "desktop stage ended: exit $rc, desktop $DESKTOP_STATE, $DESKTOP_FAILED missing"
+    if (( ! DESKTOP_INT )); then
+      # 75: barbs.sh stopped because the internet went away.
+      if (( rc == 75 )) || { [[ "$DESKTOP_STATE" != "ok" ]] && ! is_online; }; then
+        pauses=$((pauses + 1))
+        if (( pauses <= 5 )) && pause_for_internet; then
+          carry_wifi_profile "$target"
+          continue
+        fi
+      elif [[ "$DESKTOP_STATE" == "ok" ]]; then
+        break
+      fi
+    fi
+    leave="Command line"
+    if [[ "$DESKTOP_STATE" == "ok" ]]; then leave="Finish without the rest"; fi
+    text="The base system is installed. Setting up the desktop stopped early.
+Try again carries on from there. Nothing will be erased."
+    if on_screen failure_menu "The desktop is not finished" "$text" yes "$leave"; then
+      pauses=0
+      continue
+    fi
+    if [[ "$DESKTOP_STATE" != "ok" ]]; then DESKTOP_GAVE_UP=1; fi
+    break
+  done
+  trap 'exit 130' INT
+  return 0
+}
+
 # install_exit: runs whenever the installer ends while output is hidden.
 install_exit() {
-  local rc=$?
+  local rc=$? retry=no
   ticker_stop
   (( QUIET )) || return 0
   exec 1>&3 2>&4
   QUIET=0
   (( rc != 0 )) || return 0
   release_target
-  whiptail --backtitle "Aegix Linux installer" --title "The install stopped" --msgbox -- \
-"It stopped during: ${CURRENT_STAGE:-getting ready}
-
-The last lines of the log:
-
-$(sed 's/\x1b\[[0-9;]*m//g' "$INSTALL_NOTES" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 5 | cut -c1-68)
-
-The full log is $INSTALL_NOTES" 20 76 || true
+  # Starting over erases the disk again, so it is offered only while there is
+  # no finished base system on it.
+  if (( ! BASE_READY )) && [[ -f "$INSTALL_SELF" ]]; then retry=yes; fi
+  if failure_menu "The install stopped" "It stopped during: ${CURRENT_STAGE:-getting ready}" "$retry"; then
+    retry_install
+  fi
   printf '\nThe install stopped during: %s\nTo read the log:  less %s\nTo start again:   sh install.sh\n' \
     "${CURRENT_STAGE:-getting ready}" "$INSTALL_NOTES"
 }
@@ -920,7 +1067,8 @@ if [[ $EUID -ne 0 ]]; then
   error_exit "This script must be run as root"
 fi
 
-choose_keyboard
+# After "Try again" the keyboard is already chosen and loaded.
+if [[ "${AEGIX_RETRY:-0}" != 1 ]]; then choose_keyboard; fi
 battery_warning
 
 # Check for internet; offline, offer Wi-Fi
@@ -1105,7 +1253,7 @@ PKGS_FS=(dosfstools e2fsprogs btrfs-progs)
 PKGS_MISC=(openssh cryptsetup lvm2 brightnessctl htop networkmanager inetutils)
 PKGS_RUNIT=(runit elogind-runit networkmanager-runit openssh-runit openntpd openntpd-runit cronie cronie-runit lvm2-runit)
 
-basestrap /mnt "${PKGS_BASE[@]}" "${PKGS_FS[@]}" "${PKGS_MISC[@]}" "${PKGS_RUNIT[@]}"
+install_base "${PKGS_BASE[@]}" "${PKGS_FS[@]}" "${PKGS_MISC[@]}" "${PKGS_RUNIT[@]}"
 
 carry_wifi_profile /mnt
 
@@ -1206,8 +1354,6 @@ set -euo pipefail
 log() { printf "\n\033[1;32m[chroot] %s\033[0m\n" "\$*"; }
 $(declare -f install_uefi_boot)
 $(declare -f xorg_keyboard_conf)
-$(declare -f enable_keyring_login)
-$(declare -f enable_autologin)
 
 # shell variables passed through env from outer script
 : "\${HOSTNAME:?}" "\${NEWUSER:?}" "\${USERPASS:?}" "\${ROOTPASS:?}" "\${HOST_TZ:?}" "\${LOCALE:?}" "\${KEYMAP:?}" "\${FS_TYPE:?}" "\${USE_LUKS:?}" "\${ROOT_MAPPER_NAME:?}" "\${ROOT_UUID:?}" "\${ESP_UUID:?}" "\${BOOTLABEL:?}" "\${BOOT_MODE:?}"
@@ -1313,22 +1459,20 @@ fi
 
 grub-mkconfig -o /boot/grub/grub.cfg
 
-# Run BARBS if available
-if [[ -f /root/barbs.sh ]]; then
-  log "Setting up your desktop. This is the longest part..."
-  bash /root/barbs.sh </dev/null || log "The desktop setup stopped early. Details: /root/barbs-errors.log"
-else
-  log "BARBS not found. Skipping desktop environment setup."
-  log "You can download and run barbs.sh manually after rebooting."
-fi
+log "Done inside chroot."
+CHROOT_EOF
 
+# The desktop, in a stage of its own so that it can be resumed.
+desktop_stage /mnt
+
+artix-chroot /mnt /bin/bash -euo pipefail << LOGIN_EOF || warn "Could not finish the login settings"
+$(declare -f enable_keyring_login)
+$(declare -f enable_autologin)
 # The desktop stage installed gnome-keyring: unlock it at login.
 enable_keyring_login
 # Straight to the desktop after the disk password, when that was chosen.
 if [[ "\${AUTOLOGIN}" == "yes" ]]; then enable_autologin "\${NEWUSER}"; fi
-
-log "Done inside chroot."
-CHROOT_EOF
+LOGIN_EOF
 
 # Fix fstab for timeshift compatibility if using btrfs
 if [[ "$FS_TYPE" == "btrfs" ]]; then
@@ -1339,7 +1483,6 @@ fi
 ### -------------------------------
 ### wrap up
 ### -------------------------------
-read_desktop_status /mnt/root/barbs-status
 note "Syncing and unmounting"
 # Keep the install log on the new system (root only).
 if cp "$INSTALL_NOTES" /mnt/var/log/aegix-install.log 2>/dev/null; then chmod 600 /mnt/var/log/aegix-install.log || true; fi
@@ -1347,4 +1490,9 @@ sync
 umount -R /mnt || true
 quiet_stop
 
+# Left for the command line from the desktop menu: that menu already explained.
+if (( DESKTOP_GAVE_UP )) && tui_available; then
+  printf '\nThe base system is installed, but the desktop is not ready.\nTo read the log:  less %s\nTo start over (this erases the disk again):  sh install.sh\n' "$INSTALL_NOTES"
+  exit 1
+fi
 finish_screen "$DESKTOP_STATE" "$DESKTOP_FAILED" "$NEWUSER" || exit 1

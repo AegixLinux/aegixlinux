@@ -17,7 +17,7 @@ printf '%s\n' "$*" >> "$FAKE_TUI_LOG"
 # The real whiptail draws the screen on stdout. A dialog whose stdout is being
 # captured would vanish and corrupt the captured value: make that visible.
 printf '\033[2J<SCREEN>\n'
-case " $* " in *" --msgbox "*|*" --infobox "*) exit 0 ;; esac
+case " $* " in *" --msgbox "*|*" --infobox "*|*" --textbox "*) exit 0 ;; esac
 line="$(head -n 1 "$FAKE_TUI_SCRIPT")"
 [ -n "$line" ] || exit 255
 sed -i 1d "$FAKE_TUI_SCRIPT"

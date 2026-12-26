@@ -13,3 +13,7 @@ The contract:
   entry. Site-only changes do not get an entry either: this file is the
   story of the ISO.
 -->
+
+- **Try again.** If an install step fails, you can try again with your answers kept, read the log, or go to the command line. A desktop setup that stopped carries on where it was, and nothing is erased.
+- **Lost internet no longer ruins an install.** The installer pauses, helps you reconnect, and carries on.
+- **The touchpad key works.** It turns the touchpad on and off, with a short notification. The `touchpad` command does the same.
