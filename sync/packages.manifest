@@ -9,6 +9,7 @@ barbs,rootfs	xorg-xbacklight	"enables changing screen brightness levels"
 barbs,rootfs	xorg-setxkbmap	"sets keyboard layout in X11"
 barbs,rootfs	xorg-xrdb	"loads X resources from xresources file"
 barbs,rootfs	xorg-xset	"sets key repeat rate and other X user preferences (used by remaps)"
+barbs,rootfs	xorg-xinput	"lists and switches input devices (used by the touchpad key)"
 barbs,rootfs	xclip	"allows for copying and pasting from the command line"
 barbs,rootfs	xdotool	"provides window action utilities on the command line"
 barbs,rootfs	xwallpaper	"sets the wallpaper"
@@ -312,7 +313,6 @@ never	xorg-xcursorgen
 never	xorg-xdpyinfo
 never	xorg-xev
 never	xorg-xhost
-never	xorg-xinput
 never	xorg-xkbcomp
 never	xorg-xkill
 never	xorg-xmodmap

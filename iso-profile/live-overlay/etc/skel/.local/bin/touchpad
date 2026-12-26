@@ -1,0 +1,32 @@
+#!/bin/sh
+# touchpad: turn the laptop's touchpad on or off.
+#   touchpad          switch it
+#   touchpad on|off   set it
+# Bound to the touchpad keys in dwm. Works with the libinput driver. The mouse,
+# the TrackPoint and the keyboard are never touched, and it is always on again
+# at the next login.
+
+want="${1:-toggle}"
+case "$want" in on|off|toggle) ;; *) echo "usage: touchpad [on|off]" >&2; exit 2 ;; esac
+
+say() { notify-send -t 1500 -h string:x-dunst-stack-tag:touchpad "$1" 2>/dev/null || echo "$1"; }
+
+# Only touchpads have a tapping setting.
+pads=""
+for id in $(xinput list --id-only 2>/dev/null); do
+    id="${id#"${id%%[0-9]*}"}"
+    xinput list-props "$id" 2>/dev/null | grep -q 'libinput Tapping Enabled (' && pads="$pads $id"
+done
+[ -n "$pads" ] || { say "No touchpad found"; exit 1; }
+
+if [ "$want" = toggle ]; then
+    want=on
+    for id in $pads; do
+        xinput list-props "$id" | grep -q 'Device Enabled.*1$' && want=off
+    done
+fi
+
+for id in $pads; do
+    if [ "$want" = on ]; then xinput enable "$id"; else xinput disable "$id"; fi
+done
+say "Touchpad $want"

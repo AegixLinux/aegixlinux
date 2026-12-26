@@ -8,6 +8,7 @@
 ,xorg-setxkbmap,"sets keyboard layout in X11"
 ,xorg-xrdb,"loads X resources from xresources file"
 ,xorg-xset,"sets key repeat rate and other X user preferences (used by remaps)"
+,xorg-xinput,"lists and switches input devices (used by the touchpad key)"
 ,xclip,"allows for copying and pasting from the command line"
 ,xdotool,"provides window action utilities on the command line"
 ,xwallpaper,"sets the wallpaper"

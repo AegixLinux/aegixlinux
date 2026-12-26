@@ -21,6 +21,7 @@ rootfs:
     - xorg-setxkbmap
     - xorg-xrdb
     - xorg-xset
+    - xorg-xinput
     - xclip
     - xdotool
     - xwallpaper
