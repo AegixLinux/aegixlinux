@@ -113,9 +113,16 @@ desktop_usable() {
 
 # write_status USER FILE
 write_status() {
-    local state=incomplete
+    local state=incomplete failed="${#failed_packages[@]}" missing
     if desktop_usable "$1"; then state=ok; fi
-    printf 'desktop=%s\nfailed=%s\n' "$state" "${#failed_packages[@]}" > "$2"
+    # Under install.sh, count what is really missing: this run may have ended
+    # before it got to the rest of the list.
+    if [ -n "${BARBS_USER:-}" ] && declare -F missing_programs >/dev/null; then
+        missing="$(missing_programs)"
+        failed="$(printf '%s' "$missing" | grep -c . || true)"
+        [ -z "$missing" ] || printf 'NOT INSTALLED: %s\n' $missing >> "${ERROR_LOG:-/dev/null}"
+    fi
+    printf 'desktop=%s\nfailed=%s\n' "$state" "$failed" > "$2"
 }
 
 # status_on_exit USER FILE: report the result however the script ends. This
@@ -131,6 +138,7 @@ status_on_exit() {
 # Under install.sh this script can be run again after a lost connection or a
 # failure. Finished programs are recorded here and skipped the next time.
 BARBS_DONE="${BARBS_DONE:-/root/barbs-done}"
+BARBS_LIST="${BARBS_LIST:-/root/aegix-programs.csv}"
 already_done() { [ -n "${BARBS_USER:-}" ] && grep -qxF -- "$1" "$BARBS_DONE" 2>/dev/null; }
 mark_done() { [ -z "${BARBS_USER:-}" ] || printf '%s\n' "$1" >> "$BARBS_DONE"; }
 
@@ -144,13 +152,32 @@ net_online() {
   ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1
 }
 
+# missing_programs: every program on the list that is not installed yet.
+missing_programs() {
+    local t p rest
+    [ -r "$BARBS_LIST" ] || return 0
+    while IFS=, read -r t p rest; do
+        [ -z "$p" ] || already_done "$t,$p" || printf '%s\n' "$p"
+    done < "$BARBS_LIST"
+}
+
+# stop_on_ctrl_c: pacman and others catch Ctrl+C and end normally, so without
+# this the script would lose one program and carry on with the next.
+stop_on_ctrl_c() { trap 'exit 130' INT; }
+
+# net_ok: online, and names resolve in here. Changing networks can leave this
+# chroot with the old network's name server: the internet is up, yet every
+# download fails. Stopping helps then, because install.sh starts us again with
+# the current one.
+net_ok() { net_online && { getent hosts archlinux.org || getent hosts github.com; } >/dev/null 2>&1; }
+
 # net_back: true when the internet works, or comes back within half a minute.
 net_back() {
-    local waited=0
-    while ! net_online; do
-        [ "$waited" -lt "${AEGIX_NET_WAIT:-30}" ] || return 1
+    local start=$SECONDS
+    while ! net_ok; do
+        [ $((SECONDS - start)) -lt "${AEGIX_NET_WAIT:-30}" ] || return 1
         whiptail --title "${BOX_TITLE:-}" --infobox "The internet connection dropped. Waiting for it to come back..." 8 70
-        sleep 1; waited=$((waited + 1))
+        sleep 1
     done
 }
 
@@ -164,15 +191,9 @@ install_program() {
     esac
 }
 
-# stop_offline N: the internet is gone at program N. Record what is missing and
-# end with 75, which tells install.sh to open the Wi-Fi step and run us again.
+# stop_offline: end with 75, which tells install.sh to bring the internet back
+# and run us again. write_status reports what is missing.
 stop_offline() {
-    local t p rest
-    while IFS=, read -r t p rest; do
-        already_done "$t,$p" && continue
-        failed_packages+=("NOT YET: $p")
-        log_message "NOT INSTALLED (no internet): $p" >> "${ERROR_LOG}"
-    done < <(tail -n "+$1" "${PROGRAMS_CSV}")
     log_message "The internet connection was lost. Stopping here."
     exit 75
 }
@@ -374,8 +395,10 @@ installation_loop() {
         # the internet, or stop so install.sh can bring it back.
         if install_program "$tag" "$program" "$comment"; then
             mark_done "$tag,$program"
-        elif [ -n "${BARBS_USER:-}" ] && ! net_online; then
-            net_back || stop_offline "$n"
+        elif [ -n "${BARBS_USER:-}" ] && { ! net_ok || [ "$kind" = "OFFICIAL" ]; }; then
+            # Repository packages get a second try even when the internet is
+            # there: a short dropout may already be over.
+            net_back || stop_offline
             if install_program "$tag" "$program" "$comment"; then
                 mark_done "$tag,$program"
             else
@@ -587,7 +610,8 @@ setup_user_directories() {
 
 # Configure touchpad for tap to click
 configure_touchpad() {
-    [ ! -f /etc/X11/xorg.conf.d/40-libinput.conf ] && cat > /etc/X11/xorg.conf.d/40-libinput.conf << EOF
+    if [ -f /etc/X11/xorg.conf.d/40-libinput.conf ]; then return 0; fi
+    cat > /etc/X11/xorg.conf.d/40-libinput.conf << EOF
 Section "InputClass"
         Identifier "libinput touchpad catchall"
         MatchIsTouchpad "on"
@@ -603,7 +627,7 @@ EOF
 disable_terminal_beep() {
     if lsmod | grep "pcspkr" &> /dev/null; then
         log_message "pcspkr module is loaded, removing..."
-        rmmod pcspkr
+        rmmod pcspkr || true
         echo "blacklist pcspkr" > /etc/modprobe.d/nobeep.conf
     else
         log_message "pcspkr module is not loaded, moving on..."
@@ -661,6 +685,7 @@ main() {
         user_name="${BARBS_USER}"
         pass1="${BARBS_PASS}"
         status_on_exit "${user_name}" /root/barbs-status
+        stop_on_ctrl_c
     else
         # Standalone mode: prompt for user info
         welcome_message || error "User exited."
@@ -704,7 +729,8 @@ main() {
     fi
 
     # Install NeoVim plugins if needed
-    [ ! -f "/home/${user_name}/.config/nvim/autoload/plug.vim" ] && vim_plugin_install
+    [ ! -f "/home/${user_name}/.config/nvim/autoload/plug.vim" ] &&
+        { vim_plugin_install || log_message "WARNING: the neovim plugins were not installed" | tee -a "${ERROR_LOG}"; }
 
     # Additional system configuration
     disable_terminal_beep

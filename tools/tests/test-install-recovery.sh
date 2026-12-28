@@ -60,12 +60,25 @@ net 0; tui_script '0|shell'; p "INSTALL_SELF='$T/self'; $answers quiet_start; st
 ok "names a disk problem as the likely cause" 'tui_saw "problem with the disk"'
 
 echo "back at the summary"
+# lsblk: one disk, /dev/sdz, whose serial number is in $T/serial
+fake lsblk 'case "$*" in *SERIAL*) echo "60000000000 SanDisk $(cat "$T/serial") 0x5" ;; *NAME,SIZE*) echo "NAME=\"/dev/sdz\" SIZE=\"$(cat "$T/size")\" TRAN=\"usb\" RM=\"1\" MODEL=\"$(cat "$T/model")\" TYPE=\"disk\"" ;; esac'
+echo AAA > "$T/serial"; echo 60000000000 > "$T/size"; echo SanDisk > "$T/model"
 tui_script '0|' '0|'
-AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC PASSWORD_MODE=separate \
-  p 'guided_questions; echo "go $HOSTNAME $NEWUSER $PASSWORD_MODE"; env | grep -E "^(USERPASS|ROOTPASS|LUKS_PASS)=" && echo LEAKED || true'
+DISK_ID="60000000000 SanDisk AAA 0x5" AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC PASSWORD_MODE=separate \
+  p 'guided_questions; echo "go $HOSTNAME $NEWUSER $PASSWORD_MODE"'
 ok "a retry opens on the summary, not the first question" 'head -n 1 "$FAKE_TUI_LOG" | grep -q "Ready to install" && grep -qxF "go box sam separate" "$T/screen"'
 ok "and still asks before erasing" 'tui_saw "Last check"'
-ok "the passwords do not stay in the environment" '! grep -q LEAKED "$T/screen"'
+ok "the summary does not claim nothing was erased" '! tui_saw "Nothing is erased yet" && tui_saw "erased again"'
+echo BBB > "$T/serial"; echo 4000000000000 > "$T/size"; echo "Family Photos" > "$T/model"; tui_script '1|' '0|'
+DISK_ID="60000000000 SanDisk AAA 0x5" AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC \
+  p 'guided_questions; echo went-on'
+ok "another disk under the same name: asks which disk again" 'tui_saw "Where to install" && tui_saw "Family Photos" && ! tui_saw "Ready to install" && ! grep -q went-on "$T/screen"'
+p 'DISK_ID="60000000000 SanDisk AAA 0x5" selected_device=/dev/sdz; check_same_disk; echo went-on'
+ok "and the installer stops rather than erase it" '[ $rc != 0 ] && ! grep -q went-on "$T/screen"'
+echo AAA > "$T/serial"; p 'DISK_ID="60000000000 SanDisk AAA 0x5" selected_device=/dev/sdz; check_same_disk; DISK_ID=; check_same_disk; echo went-on'
+ok "the same disk passes, and so do the typed questions" 'grep -qx went-on "$T/screen"'
+ok "that check is the last thing before partitioning" '[ "$(grep -n "^check_same_disk\$" "$INSTALL" | cut -d: -f1)" -lt "$(grep -n "mklabel" "$INSTALL" | head -n 1 | cut -d: -f1)" ]'
+ok "a retry takes the passwords out of the environment before anything runs" '[ "$(grep -n "export -n USERPASS ROOTPASS LUKS_PASS BARBS_PASS" "$INSTALL" | cut -d: -f1)" -lt "$(grep -n "keyboard helpers" "$INSTALL" | head -n 1 | cut -d: -f1)" ]'
 
 echo "lost internet, base system"
 fake basestrap 'echo "basestrap $*" >> "$T/calls"; n=$(cat "$T/bs"); echo $((n-1)) > "$T/bs"; [ "$n" -le 0 ]'
@@ -89,6 +102,8 @@ tui_script '0|retry'; d '1||' '0|ok|0'
 ok "Try again runs only the desktop stage again" 'grep -qxF "end ok 0 gave_up=0" "$T/screen" && [ "$(grep -c desktop-run "$T/calls")" = 2 ]'
 ok "nothing is unmounted or erased for it" '! grep -qE "umount|cryptsetup" "$T/calls"'
 ok "and the menu says so" 'tui_saw "Nothing will be erased"'
+tui_script '0|retry'; d '1|ok|32' '0|ok|0'
+ok "a run that stopped early is not called finished, even with a usable desktop" 'tui_saw "Finish without the rest" && grep -qxF "end ok 0 gave_up=0" "$T/screen"'
 tui_script '0|shell'; d '1||'
 ok "Command line gives up on the desktop" 'grep -qxF "end incomplete 0 gave_up=1" "$T/screen"'
 net 0; tui_script ''; d '75|incomplete|40' '0|ok|0'
@@ -122,27 +137,70 @@ b() {
     env PATH="$FAKE_BIN:$PATH" BARBS_USER="${BU-sam}" AEGIX_NET_WAIT=1 timeout 20 bash -c "
         set -e
         LOG_FILE=$T/l ERROR_LOG=$T/err INSTALL_LOG=$T/i PROGRAMS_CSV=$T/work.csv user_programs_to_install=$T/list.csv
-        BARBS_DONE='$T/done' failed_packages=()
+        BARBS_DONE='$T/done' BARBS_LIST=$T/list.csv failed_packages=()
         log_message() { echo \"\$1\"; }; pacman() { :; }; whiptail() { :; }
         one() { echo \"\$1\" >> '$T/inst'; [ \"\$1\" != '$1' ] || { [ -e '$T/up' ] && return 1; touch '$T/down'; return 1; }; }
         official_repo_install() { one \"\$1\"; }; aur_repo_install() { one \"\$1\"; }; git_make_install() { one \"\$1\"; }; pip_install() { one \"\$1\"; }
         $rb
-        net_online() { [ ! -e '$T/down' ]; }
+        net_online() { [ ! -e '$T/down' ]; }; getent() { [ ! -e '$T/nodns' ]; }
         $loop
-        trap 'echo \"failed=\${#failed_packages[@]}\"' EXIT
+        trap 'echo \"failed=\$(missing_programs | grep -c .)\"' EXIT
         installation_loop; echo completed" > "$T/screen" 2>&1
     rc=$?
 }
 rm -f "$T/done" "$T/down"; b two
 ok "stops at the first package after the internet goes" '[ $rc = 75 ] && [ "$(tail -n 1 "$T/inst")" = two ] && ! grep -q completed "$T/screen"'
-ok "counts what is still missing"                      'grep -qx "failed=3" "$T/screen" && grep -q four "$T/err"'
+ok "counts what is still missing"                      'grep -qx "failed=3" "$T/screen"'
 rm -f "$T/down"; b none
 ok "the next run skips what is finished"               '[ $rc = 0 ] && [ "$(tr "\n" " " < "$T/inst")" = "two https://x/three.git four " ] && grep -q completed "$T/screen"'
 rm -f "$T/done"; touch "$T/up"; b two
 ok "a broken package with working internet is just skipped" '[ $rc = 0 ] && grep -qx "failed=1" "$T/screen" && [ "$(wc -l < "$T/inst")" = 4 ]'
 b none; ok "and tried again on the next run"           '[ "$(cat "$T/inst")" = two ]'
+rm -f "$T/done"; touch "$T/nodns"; b two; rm "$T/nodns"
+ok "names that no longer resolve count as lost internet" '[ $rc = 75 ]'
+rm -f "$T/done"; b one
+ok "a repository package gets a second try, for a short dropout" '[ "$(grep -c "^one\$" "$T/inst")" = 2 ] && [ $rc = 0 ]'
+rm -f "$T/done"; b two
 BU="" b none; ok "BARBS on its own never skips"        '[ "$(wc -l < "$T/inst")" = 4 ]'
 ok "both scripts judge the internet the same way"      '[ "$(awk "/^is_online\(\)/,/^}/" "$INSTALL" | tail -n +2 | tr -d " \n")" = "$(awk "/^net_online\(\)/,/^}/" "$BARBS" | tail -n +2 | tr -d " \n")" ]'
+
+# The real thing: a terminal sends Ctrl+C to the whole group, and pacman
+# catches it and ends with an ordinary 130.
+cat > "$T/ctrlc.sh" <<Y
+set -e
+BARBS_USER=sam; BARBS_DONE=$T/cdone; PROGRAMS_CSV=$T/cwork.csv; user_programs_to_install=$T/list.csv; BARBS_LIST=$T/list.csv
+LOG_FILE=$T/l; ERROR_LOG=$T/err; INSTALL_LOG=$T/i; failed_packages=()
+log_message() { echo "\$1"; }; pacman() { :; }
+pac() { echo "\$1" >> $T/cinst; bash -c 'trap "exit 130" INT; for i in 1 2 3 4 5; do sleep 0.2; done'; }
+official_repo_install() { pac "\$1"; }; aur_repo_install() { pac "\$1"; }; git_make_install() { pac "\$1"; }
+$rb
+net_online() { true; }; getent() { true; }
+$loop
+stop_on_ctrl_c
+installation_loop
+echo completed
+Y
+: > "$T/cinst"; rm -f "$T/cdone"
+python3 - "$T/ctrlc.sh" > "$T/screen" 2>&1 <<'Y'
+import os, pty, sys, time
+pid, fd = pty.fork()
+if pid == 0: os.execvp("env", ["env", "--default-signal=INT", "bash", sys.argv[1]])
+time.sleep(0.6); os.write(fd, b"\x03"); out = b""
+try:
+    while True:
+        d = os.read(fd, 4096)
+        if not d: break
+        out += d
+except OSError: pass
+print(out.decode(errors="replace")); print("rc", os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+Y
+ok "Ctrl+C stops barbs.sh at once, even when pacman swallows it" 'grep -qx "rc 130" "$T/screen" && [ "$(wc -l < "$T/cinst")" = 1 ]'
+ok "and barbs.sh arms that under the installer" 'grep -q "^        stop_on_ctrl_c\$" "$BARBS"'
+conf="$(awk '/^configure_touchpad\(\)/,/^}/' "$BARBS" | sed "s|/etc/X11/xorg.conf.d|$T/xorg|g")"; mkdir -p "$T/xorg"
+bash -c "set -e
+$conf
+configure_touchpad; configure_touchpad; echo twice" > "$T/screen" 2>&1
+ok "the touchpad settings can be written twice" 'grep -qx twice "$T/screen" && [ -s "$T/xorg/40-libinput.conf" ]'
 
 echo "wired into install.sh"
 ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }

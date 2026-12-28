@@ -37,6 +37,16 @@ ok "user config missing: incomplete"            'is "desktop=incomplete failed=0
 full; status 3
 ok "three failed extras: still ok, failed=3"    'is "desktop=ok failed=3"'
 
+full; rb="$(awk '/^### >>> resume helpers/,/^### <<< resume helpers/' "$BARBS")"
+printf ',one,"1"\n,two,"2"\n,three,"3"\n' > "$T/list.csv"; echo ",one" > "$T/done"
+PATH="$T/cmds:/usr/bin:/bin" BARBS_USER=sam BARBS_DONE="$T/done" BARBS_LIST="$T/list.csv" ERROR_LOG="$T/err" BARBS_HOME_BASE="$T/home" /bin/bash -c "
+    set -e
+    $block
+    $rb
+    status_on_exit sam '$T/status'
+    exit 1" < /dev/null > "$T/out" 2>&1
+ok "stopped before the list was finished: counts and lists what is missing" 'is "desktop=ok failed=2" && grep -q "two" "$T/err" && grep -q "three" "$T/err"'
+
 echo "a late failure still reports"
 full
 PATH="$T/cmds:/usr/bin:/bin" BARBS_HOME_BASE="$T/home" /bin/bash -c "

@@ -27,6 +27,10 @@ esac
 # Where this script is, so a failed install can start it again ("Try again").
 INSTALL_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true)"
 
+# After "Try again" the passwords arrive in the environment. Take them out of
+# it before any other program is started.
+if [[ "${AEGIX_RETRY:-0}" == 1 ]]; then export -n USERPASS ROOTPASS LUKS_PASS BARBS_PASS; fi
+
 # Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
 # background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
 # same in install.sh, aegix-wifi and aegix-live-start (a test checks). To try
@@ -363,6 +367,7 @@ AUTOLOGIN="${AUTOLOGIN:-yes}"
 GQ_HOST="${GQ_HOST:-aegix}"
 DISK_LABEL="${DISK_LABEL:-}"
 DISK_SHORT="${DISK_SHORT:-}"
+DISK_ID="${DISK_ID:-}"
 
 gq() { local t="$1"; shift; whiptail --backtitle "Aegix Linux installer" --title "$t" "$@" 3>&1 1>&2 2>&3; }
 gq_msg() { whiptail --backtitle "Aegix Linux installer" --title "$1" --msgbox -- "$2" 13 70 1>&2; }
@@ -402,6 +407,16 @@ list_disks() {
   done < <(lsblk -dpnb -P -o NAME,SIZE,TRAN,RM,MODEL,TYPE 2>/dev/null || true)
 }
 
+# disk_id DEVICE: what makes this disk itself, whatever name it gets.
+disk_id() { lsblk -dbnr -o SIZE,MODEL,SERIAL,WWN "$1" 2>/dev/null || true; }
+
+# same_disk: the chosen name still belongs to the disk that was chosen. A
+# replugged or failing disk can give its name to another one.
+same_disk() { [[ -z "${DISK_ID:-}" || "$(disk_id "$selected_device")" == "$DISK_ID" ]]; }
+check_same_disk() {
+  same_disk || error_exit "$selected_device is not the disk that was chosen any more. Nothing was erased on it."
+}
+
 pick_disk() {
   local rows=() line name size kind model contents choice rc=0 all
   all="$(list_disks)"
@@ -420,6 +435,7 @@ Disks smaller than 20 GB, and the USB stick you started from, are not offered."
 Everything on it will be erased, but only after you confirm at the end." 16 76 6 "${rows[@]}")" || rc=$?
   [[ "$rc" == 0 && -n "$choice" ]] || return 1
   selected_device="$choice"
+  DISK_ID="$(disk_id "$choice")"
   while IFS='|' read -r name size kind model contents; do
     if [[ "$name" == "$choice" ]]; then
       DISK_LABEL="$size ${model:-disk} ($kind, $name)"
@@ -533,10 +549,12 @@ ask_timezone() {
 # review: one screen with every choice and two buttons: Install, or Change
 # something (which lists the choices). Returns 0 to install, 1 to go back a step.
 review() {
-  local rc pwtext starttext
+  local rc pwtext starttext erased
   while :; do
     pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
     starttext="disk password, then your desktop"; [[ "$AUTOLOGIN" == "yes" ]] || starttext="disk password, then log in"
+    erased="Nothing is erased yet."
+    if [[ "${AEGIX_RETRY:-0}" == 1 ]]; then erased="The last try may have erased this disk. It will be erased again."; fi
     rc=0
     gq "Ready to install" --yes-button "Install" --no-button "Change something" --yesno -- "Aegix will be installed like this:
 
@@ -548,7 +566,7 @@ review() {
   Keyboard       ${KEYMAP:-us}
   Starting up    $starttext
 
-Nothing is erased yet." 18 72 || rc=$?
+$erased" 18 72 || rc=$?
     case "$rc" in
       0)
         if gq "Last check" --defaultno --yes-button "Erase and install" --no-button "Go back" --yesno -- "Everything on
@@ -614,13 +632,20 @@ disk password. What should happen after that?" 13 70 2 \
 # guided_questions: run the steps in order; sets selected_device, NEWUSER,
 # USERPASS, ROOTPASS, LUKS_PASS, HOSTNAME and HOST_TZ.
 guided_questions() {
-  local steps=(pick_disk ask_username ask_passwords ask_hostname ask_timezone review) i=0 rc
+  local steps=(pick_disk ask_username ask_passwords ask_hostname ask_timezone review) i=0 rc erased
   NEWUSER="${NEWUSER:-}"; HOST_TZ="${HOST_TZ:-}"; selected_device="${selected_device:-}"
   # "Try again" after a failure: the answers are all here (see retry_install),
-  # so open on the summary. The passwords leave the environment at once.
+  # so open on the summary, unless the disk is no longer the same one.
   if [[ "${AEGIX_RETRY:-0}" == 1 && -n "$selected_device" && -n "$NEWUSER" && -n "${LUKS_PASS:-}" ]]; then
-    export -n USERPASS ROOTPASS LUKS_PASS
-    i=$((${#steps[@]} - 1))
+    if [[ -n "$DISK_ID" ]] && same_disk; then
+      i=$((${#steps[@]} - 1))
+    else
+      gq_msg "Check the disk" "The disk you chose is not there any more, or another disk has
+taken its place.
+
+Please choose the disk again. Your other answers are kept."
+      selected_device=""
+    fi
   fi
   while (( i < ${#steps[@]} )); do
     rc=0
@@ -629,12 +654,13 @@ guided_questions() {
     if (( i > 0 )); then i=$((i - 1)); continue; fi
     # Back on the first step: leave only if the user says so. Escape or no
     # answer at all also leaves, so this can never spin.
-    rc=0
+    rc=0; erased="Nothing has been changed on this computer."
+    if [[ "${AEGIX_RETRY:-0}" == 1 ]]; then erased="The last try may already have erased the disk."; fi
     gq "Aegix Linux" --defaultno --yes-button "Leave" --no-button "Stay" --yesno -- "Leave the installer?
 
-Nothing has been changed on this computer." 10 60 || rc=$?
+$erased" 10 60 || rc=$?
     if (( rc != 1 )); then
-      err "The installer was left before anything was changed. To start again, type: sh install.sh"
+      err "You left the installer. $erased To start again, type: sh install.sh"
       exit 1
     fi
   done
@@ -861,7 +887,7 @@ The full log is $INSTALL_NOTES" 23 76 3 "${rows[@]}" 3>&1 1>&2 2>&3)" || rc=$?
 # summary, where they can be changed. Used while nothing worth keeping is on
 # the disk; the passwords travel in the environment, which only root can read.
 retry_install() {
-  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT NEWUSER USERPASS ROOTPASS LUKS_PASS
+  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT DISK_ID NEWUSER USERPASS ROOTPASS LUKS_PASS
   export GQ_HOST HOST_TZ PASSWORD_MODE AUTOLOGIN KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS
   cd /
   exec bash "$INSTALL_SELF"
@@ -870,14 +896,14 @@ retry_install() {
 # pause_for_internet: wait a little for a dropped connection, then open the
 # Wi-Fi step. Returns 1 when the person chose to stop there.
 pause_for_internet() {
-  local waited=0 rc=0
+  local start=$SECONDS rc=0
   ticker_stop
   note "the internet connection was lost; paused"
-  while ! is_online && (( waited < ${AEGIX_NET_WAIT:-15} )); do
+  while ! is_online && (( SECONDS - start < ${AEGIX_NET_WAIT:-15} )); do
     if (( QUIET )); then stage_box 'paused' "The internet connection dropped.
 
 Waiting for it to come back..."; fi
-    sleep 1; waited=$((waited + 1))
+    sleep 1
   done
   # In a subshell: choosing "Stop" in there must not end the installer.
   ( trap - EXIT; on_screen ensure_online ) || rc=$?
@@ -931,7 +957,7 @@ desktop_stage() {
           carry_wifi_profile "$target"
           continue
         fi
-      elif [[ "$DESKTOP_STATE" == "ok" ]]; then
+      elif (( rc == 0 )) && [[ "$DESKTOP_STATE" == "ok" ]]; then
         break
       fi
     fi
@@ -965,8 +991,10 @@ install_exit() {
   if failure_menu "The install stopped" "It stopped during: ${CURRENT_STAGE:-getting ready}" "$retry"; then
     retry_install
   fi
-  printf '\nThe install stopped during: %s\nTo read the log:  less %s\nTo start again:   sh install.sh\n' \
-    "${CURRENT_STAGE:-getting ready}" "$INSTALL_NOTES"
+  local again="To start again:   sh install.sh"
+  if (( BASE_READY )); then again="The base system is installed. Starting over with sh install.sh erases it."; fi
+  printf '\nThe install stopped during: %s\nTo read the log:  less %s\n%s\n' \
+    "${CURRENT_STAGE:-getting ready}" "$INSTALL_NOTES" "$again"
 }
 
 # quiet_start: from here on, output goes to the log. Only with dialogs.
@@ -1172,6 +1200,7 @@ curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/images/mt-aso-peng
 ### partitioning (by boot mode)
 ### -------------------------------
 ESP_END_MIB=$((1 + ESP_SIZE_MIB))
+check_same_disk
 
 if [[ "$BOOT_MODE" == "uefi" ]]; then
   log "Partitioning $selected_device (GPT, ESP ${ESP_SIZE_MIB}MiB)..."
