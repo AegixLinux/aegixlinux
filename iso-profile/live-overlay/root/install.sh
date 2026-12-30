@@ -24,12 +24,12 @@ case "${1:-}" in
   *) echo "install.sh: unknown option: $1 (the only option is --demo)" >&2; exit 2 ;;
 esac
 
-# Where this script is, so a failed install can start it again ("Try again").
-INSTALL_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true)"
-
 # After "Try again" the passwords arrive in the environment. Take them out of
 # it before any other program is started.
 if [[ "${AEGIX_RETRY:-0}" == 1 ]]; then export -n USERPASS ROOTPASS LUKS_PASS BARBS_PASS; fi
+
+# Where this script is, so a failed install can start it again ("Try again").
+INSTALL_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true)"
 
 # Aegix colours for every installer screen (whiptail reads NEWT_COLORS): black
 # background, magenta borders, cyan titles, yellow-on-orange highlights. Keep this line the
@@ -168,14 +168,16 @@ choose_keyboard() {
 ### >>> network helpers (tested by tools/tests/test-install-network.sh)
 # Online means a known web page comes back as itself. A network with a login
 # page answers every request with its own page, and must not count as online.
-# Only when the check cannot be reached at all does a plain ping decide.
+# Only when the check cannot be reached at all does a plain ping decide, and
+# then names must resolve too: with a dead name server every download fails.
 is_online() {
   local body
   if body="$(curl -sS -m 6 http://ping.archlinux.org/nm-check.txt 2>/dev/null)"; then
     [[ "$body" == "NetworkManager is online"* ]]
     return
   fi
-  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1
+  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 || return 1
+  timeout 10 getent hosts archlinux.org >/dev/null 2>&1 || timeout 10 getent hosts github.com >/dev/null 2>&1
 }
 
 # The Wi-Fi picker ships beside install.sh on the Aegix ISO. It is absent when
@@ -368,6 +370,8 @@ GQ_HOST="${GQ_HOST:-aegix}"
 DISK_LABEL="${DISK_LABEL:-}"
 DISK_SHORT="${DISK_SHORT:-}"
 DISK_ID="${DISK_ID:-}"
+# The disk a failed attempt had already started to erase, if any.
+ERASED_ID="${ERASED_ID:-}"
 
 gq() { local t="$1"; shift; whiptail --backtitle "Aegix Linux installer" --title "$t" "$@" 3>&1 1>&2 2>&3; }
 gq_msg() { whiptail --backtitle "Aegix Linux installer" --title "$1" --msgbox -- "$2" 13 70 1>&2; }
@@ -379,10 +383,10 @@ human_size() { awk -v b="$1" 'BEGIN { if (b >= 1e12) printf "%.1f TB", b / 1e12;
 # Never listed: the USB stick this installer started from, anything under
 # 20 GB, and things that are not disks.
 list_disks() {
-  local line name bytes tran rm model type parts kind contents
+  local line name bytes tran rm model type parts kind contents id
   if [[ "${AEGIX_DEMO:-0}" == 1 ]]; then
-    printf '%s\n' '/dev/nvme0n1|512 GB|Internal drive|SAMSUNG MZVLB512|has Windows on it' \
-                  '/dev/sdb|1.0 TB|USB drive|Portable SSD|has files on it'
+    printf '%s\n' '/dev/nvme0n1|512 GB|Internal drive|SAMSUNG MZVLB512|has Windows on it|demo' \
+                  '/dev/sdb|1.0 TB|USB drive|Portable SSD|has files on it|demo'
     return 0
   fi
   while IFS= read -r line; do
@@ -391,6 +395,9 @@ list_disks() {
     rm="${BASH_REMATCH[4]}"; model="${BASH_REMATCH[5]}"; type="${BASH_REMATCH[6]}"
     [[ "$type" == "disk" ]] || continue
     [[ "$bytes" =~ ^[0-9]+$ ]] && (( bytes >= 20000000000 )) || continue
+    # The identity must describe the very disk on this line of the list.
+    id="$(disk_id "$name")"
+    [[ "$id" == "SIZE=\"$bytes\" MODEL=\"$model\" "* ]] || continue
     parts="$(lsblk -nr -o FSTYPE,MOUNTPOINT "$name" 2>/dev/null || true)"
     case "$parts" in *iso9660*|*/run/artix/bootmnt*|*/run/archiso*) continue ;; esac
     kind="Internal drive"
@@ -403,46 +410,63 @@ list_disks() {
     esac
     [[ -n "${parts//[[:space:]]/}" ]] || contents="empty"
     model="${model#"${model%%[![:space:]]*}"}"; model="${model%"${model##*[![:space:]]}"}"
-    printf '%s|%s|%s|%s|%s\n' "$name" "$(human_size "$bytes")" "$kind" "$model" "$contents"
+    printf '%s|%s|%s|%s|%s|%s\n' "$name" "$(human_size "$bytes")" "$kind" "${model//|/ }" "$contents" "$id"
   done < <(lsblk -dpnb -P -o NAME,SIZE,TRAN,RM,MODEL,TYPE 2>/dev/null || true)
 }
 
-# disk_id DEVICE: what makes this disk itself, whatever name it gets.
-disk_id() { lsblk -dbnr -o SIZE,MODEL,SERIAL,WWN "$1" 2>/dev/null || true; }
+# disk_id DEVICE: what makes this disk itself, whatever name it gets: size,
+# model, serial number, WWN, and the kernel's own counter, which goes up each
+# time a disk is plugged in. Empty when the disk cannot be read.
+disk_id() {
+  local id
+  id="$(lsblk -dbnP -o SIZE,MODEL,SERIAL,WWN "$1" 2>/dev/null)" || return 0
+  [[ -n "$id" ]] || return 0
+  printf '%s SEQ=%s\n' "$id" "$(cat "${AEGIX_SYSBLOCK:-/sys/class/block}/${1##*/}/diskseq" 2>/dev/null || true)"
+}
 
 # same_disk: the chosen name still belongs to the disk that was chosen. A
-# replugged or failing disk can give its name to another one.
-same_disk() { [[ -z "${DISK_ID:-}" || "$(disk_id "$selected_device")" == "$DISK_ID" ]]; }
+# replugged or failing disk can give its name to another one. Not knowing
+# counts as no.
+same_disk() { [[ -n "${DISK_ID:-}" && "$(disk_id "$selected_device")" == "$DISK_ID" ]]; }
 check_same_disk() {
-  same_disk || error_exit "$selected_device is not the disk that was chosen any more. Nothing was erased on it."
+  same_disk || error_exit "$selected_device is not the disk that was chosen any more. Stopped before touching it."
 }
 
 pick_disk() {
-  local rows=() line name size kind model contents choice rc=0 all
-  all="$(list_disks)"
-  if [[ -z "$all" ]]; then
-    gq_msg "No disk found" "No disk that Aegix can be installed on was found.
+  local rows line name size kind model contents id choice rc all
+  while :; do
+    all="$(list_disks)"
+    if [[ -z "$all" ]]; then
+      gq_msg "No disk found" "No disk that Aegix can be installed on was found.
 
 Disks smaller than 20 GB, and the USB stick you started from, are not offered."
-    err "No disk to install on. To start again, type: sh install.sh"
-    exit 1
-  fi
-  while IFS='|' read -r name size kind model contents; do
-    rows+=("$name" "$(printf '%-14s %7s  %-20s %s' "$kind" "$size" "${model:0:20}" "$contents")")
-  done <<< "$all"
-  choice="$(gq "Where to install" --notags --default-item "${selected_device:-}" --ok-button "Choose" --cancel-button "Back" \
-    --menu -- "Choose the disk to install Aegix on.
-Everything on it will be erased, but only after you confirm at the end." 16 76 6 "${rows[@]}")" || rc=$?
-  [[ "$rc" == 0 && -n "$choice" ]] || return 1
-  selected_device="$choice"
-  DISK_ID="$(disk_id "$choice")"
-  while IFS='|' read -r name size kind model contents; do
-    if [[ "$name" == "$choice" ]]; then
-      DISK_LABEL="$size ${model:-disk} ($kind, $name)"
-      DISK_SHORT="$size ${model:-disk}"
+      err "No disk to install on. To start again, type: sh install.sh"
+      exit 1
     fi
-  done <<< "$all"
-  return 0
+    rows=(); rc=0
+    while IFS='|' read -r name size kind model contents id; do
+      rows+=("$name" "$(printf '%-14s %7s  %-20s %s' "$kind" "$size" "${model:0:20}" "$contents")")
+    done <<< "$all"
+    choice="$(gq "Where to install" --notags --default-item "${selected_device:-}" --ok-button "Choose" --cancel-button "Back" \
+      --menu -- "Choose the disk to install Aegix on.
+Everything on it will be erased, but only after you confirm at the end." 16 76 6 "${rows[@]}")" || rc=$?
+    [[ "$rc" == 0 && -n "$choice" ]] || return 1
+    # The identity comes from the same list the person read, so what the next
+    # screens call this disk and what gets erased cannot be two disks.
+    selected_device="$choice"; DISK_ID=""
+    while IFS='|' read -r name size kind model contents id; do
+      if [[ "$name" == "$choice" ]]; then
+        DISK_LABEL="$size ${model:-disk} ($kind, $name)"
+        DISK_SHORT="$size ${model:-disk}"
+        DISK_ID="$id"
+      fi
+    done <<< "$all"
+    if [[ "${AEGIX_DEMO:-0}" == 1 ]] || same_disk; then return 0; fi
+    selected_device=""; DISK_ID=""
+    gq_msg "The disks changed" "A disk was plugged in or removed while the list was open.
+
+Please choose again."
+  done
 }
 
 ask_username() {
@@ -554,7 +578,7 @@ review() {
     pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
     starttext="disk password, then your desktop"; [[ "$AUTOLOGIN" == "yes" ]] || starttext="disk password, then log in"
     erased="Nothing is erased yet."
-    if [[ "${AEGIX_RETRY:-0}" == 1 ]]; then erased="The last try may have erased this disk. It will be erased again."; fi
+    if [[ -n "$ERASED_ID" && "$ERASED_ID" == "$DISK_ID" ]]; then erased="The last try already erased this disk. It will be erased again."; fi
     rc=0
     gq "Ready to install" --yes-button "Install" --no-button "Change something" --yesno -- "Aegix will be installed like this:
 
@@ -644,7 +668,8 @@ guided_questions() {
 taken its place.
 
 Please choose the disk again. Your other answers are kept."
-      selected_device=""
+      selected_device=""; DISK_ID=""
+      if pick_disk; then i=$((${#steps[@]} - 1)); fi
     fi
   fi
   while (( i < ${#steps[@]} )); do
@@ -655,7 +680,7 @@ Please choose the disk again. Your other answers are kept."
     # Back on the first step: leave only if the user says so. Escape or no
     # answer at all also leaves, so this can never spin.
     rc=0; erased="Nothing has been changed on this computer."
-    if [[ "${AEGIX_RETRY:-0}" == 1 ]]; then erased="The last try may already have erased the disk."; fi
+    if [[ -n "$ERASED_ID" ]]; then erased="An earlier try already erased the disk chosen then."; fi
     gq "Aegix Linux" --defaultno --yes-button "Leave" --no-button "Stay" --yesno -- "Leave the installer?
 
 $erased" 10 60 || rc=$?
@@ -673,11 +698,12 @@ INSTALL_NOTES="${AEGIX_INSTALL_NOTES:-/root/aegix-install.log}"
 # note TEXT: record a technical step in the log without showing it.
 note() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$INSTALL_NOTES" 2>/dev/null || true; }
 
-# read_desktop_status FILE: sets DESKTOP_STATE (ok|incomplete) and
-# DESKTOP_FAILED from what barbs.sh reported. No file means it never finished.
+# read_desktop_status FILE: sets DESKTOP_STATE, DESKTOP_SETUP (ok|incomplete)
+# and DESKTOP_FAILED from what barbs.sh reported. No file means it never finished.
 read_desktop_status() {
-  DESKTOP_STATE=incomplete; DESKTOP_FAILED=0
+  DESKTOP_STATE=incomplete; DESKTOP_FAILED=0; DESKTOP_SETUP=incomplete
   [[ -r "$1" ]] || return 0
+  [[ "$(sed -n 's/^setup=//p' "$1" | head -n 1)" == "ok" ]] && DESKTOP_SETUP=ok
   [[ "$(sed -n 's/^desktop=//p' "$1" | head -n 1)" == "ok" ]] && DESKTOP_STATE=ok
   DESKTOP_FAILED="$(sed -n 's/^failed=//p' "$1" | head -n 1 | tr -cd '0-9')"
   DESKTOP_FAILED="${DESKTOP_FAILED:-0}"
@@ -710,6 +736,11 @@ finish_screen() {
       'Some extra programs could not be installed.' \
       'The list is in /root/barbs-errors.log on your' \
       'new system.')"
+    fi
+    if [[ "${DESKTOP_SETUP:-ok}" != "ok" ]]; then
+      body+="$(printf '\n%s' \
+      '' \
+      'Not finished: Bluetooth, tap to click, user folders.')"
     fi
   else
     title="The desktop setup did not finish"
@@ -795,6 +826,13 @@ release_target() {
   return 0
 }
 
+# check_released: say so plainly when an earlier attempt still holds the disk.
+check_released() {
+  if mountpoint -q /mnt || [[ -e "/dev/mapper/${ROOT_MAPPER_NAME:-cryptroot}" ]]; then
+    error_exit "An earlier try is still using the disk. Restart the computer and start again."
+  fi
+}
+
 ticker_stop() {
   if [[ -n "$TICKER_PID" ]]; then
     kill "$TICKER_PID" 2>/dev/null || true
@@ -853,10 +891,11 @@ likely_cause() {
 }
 
 # failure_menu TITLE TEXT RETRY(yes|no) [LEAVE_LABEL]: returns 0 for Try again,
-# 1 for the command line (also Escape, or when there are no dialogs).
+# 1 when the person chose LEAVE_LABEL, 2 when nobody chose anything (Escape, a
+# dialog that failed, or no dialogs at all).
 failure_menu() {
-  local title="$1" text="$2" retry="$3" leave="${4:-Command line}" rows=() choice rc cause tmp
-  tui_available || return 1
+  local title="$1" text="$2" retry="$3" leave="${4:-Command line}" rows=() choice rc cause tmp cancels=0
+  tui_available || return 2
   cause="$(likely_cause)"
   if [[ "$retry" == "yes" ]]; then rows+=(retry "Try again"); fi
   rows+=(log "View log" shell "$leave")
@@ -871,14 +910,19 @@ The last lines of the log:
 $(clean_log | tail -n 4 | cut -c1-68)
 
 The full log is $INSTALL_NOTES" 23 76 3 "${rows[@]}" 3>&1 1>&2 2>&3)" || rc=$?
-    [[ "$rc" == 0 ]] || return 1
+    if [[ "$rc" != 0 ]]; then
+      cancels=$((cancels + 1))
+      (( cancels < 3 )) || return 2
+      continue
+    fi
     case "$choice" in
       retry) return 0 ;;
       log)
         tmp="$(mktemp)"; clean_log | tail -n 400 > "$tmp"
         whiptail --backtitle "Aegix Linux installer" --title "Install log (arrows scroll; Tab, then Enter, to go back)" --scrolltext --textbox -- "$tmp" 23 78 || true
         rm -f "$tmp" ;;
-      *) return 1 ;;
+      shell) return 1 ;;
+      *) return 2 ;;
     esac
   done
 }
@@ -887,7 +931,7 @@ The full log is $INSTALL_NOTES" 23 76 3 "${rows[@]}" 3>&1 1>&2 2>&3)" || rc=$?
 # summary, where they can be changed. Used while nothing worth keeping is on
 # the disk; the passwords travel in the environment, which only root can read.
 retry_install() {
-  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT DISK_ID NEWUSER USERPASS ROOTPASS LUKS_PASS
+  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT DISK_ID ERASED_ID NEWUSER USERPASS ROOTPASS LUKS_PASS
   export GQ_HOST HOST_TZ PASSWORD_MODE AUTOLOGIN KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS
   cd /
   exec bash "$INSTALL_SELF"
@@ -911,18 +955,29 @@ Waiting for it to come back..."; fi
   return 1
 }
 
-# install_base PACKAGE...: the base system, pausing when the internet goes.
+# setup_files_ok DIR: barbs.sh and the program list are there and complete.
+setup_files_ok() {
+  [[ "$(tail -n 1 "$1/barbs.sh" 2>/dev/null)" == "main" ]] && bash -n "$1/barbs.sh" 2>/dev/null \
+    && [[ -s "$1/aegix-programs.csv" && -z "$(tail -c 1 "$1/aegix-programs.csv")" ]] \
+    && grep -q '/dwm' "$1/aegix-programs.csv" && ! grep -qi '<html' "$1/aegix-programs.csv"
+}
+
+# install_base TARGET PACKAGE...: the base system, pausing when the internet
+# goes. After five pauses the connection is not worth waiting for: the menu.
 install_base() {
-  local tries=0
-  until basestrap /mnt "$@"; do
+  local target="$1" tries=0 pauses=0
+  shift
+  until basestrap "$target" "$@"; do
     if is_online; then
       # The connection may have dropped and come back: one more go.
       tries=$((tries + 1))
       (( tries < 2 )) || error_exit "Could not install the base system"
     else
+      pauses=$((pauses + 1))
+      (( pauses <= 5 )) || error_exit "The internet connection keeps dropping"
       pause_for_internet || error_exit "No internet connection"
     fi
-    rm -f /mnt/var/lib/pacman/db.lck   # left behind if pacman was killed
+    rm -f "$target/var/lib/pacman/db.lck"   # left behind if pacman was killed
     stage 2 "Installing the base system" tick
   done
 }
@@ -930,13 +985,13 @@ install_base() {
 # desktop_stage TARGET: run barbs.sh in the new system. The base system is
 # finished by now, so nothing here erases anything: after a failure or a lost
 # connection this stage alone runs again, and barbs.sh skips what is done.
-# Sets DESKTOP_STATE, DESKTOP_FAILED, and DESKTOP_GAVE_UP=1 when the person
-# left for the command line without a usable desktop.
+# Sets DESKTOP_STATE, DESKTOP_FAILED, DESKTOP_SETUP, and DESKTOP_GAVE_UP=1 when
+# it ended without a usable desktop, or without anyone accepting a partial one.
 BASE_READY=0
 DESKTOP_GAVE_UP=0
 desktop_stage() {
-  local target="$1" rc pauses=0 text leave
-  BASE_READY=1; DESKTOP_GAVE_UP=0; DESKTOP_STATE=incomplete; DESKTOP_FAILED=0
+  local target="$1" rc pauses=0 text leave answer
+  BASE_READY=1; DESKTOP_GAVE_UP=0; DESKTOP_STATE=incomplete; DESKTOP_FAILED=0; DESKTOP_SETUP=incomplete
   if [[ ! -f "$target/root/barbs.sh" ]]; then note "barbs.sh is missing: no desktop"; return 0; fi
   # Ctrl+C stops barbs.sh and leads to the menu below, not out of the installer.
   trap 'DESKTOP_INT=1' INT
@@ -951,7 +1006,7 @@ desktop_stage() {
     note "desktop stage ended: exit $rc, desktop $DESKTOP_STATE, $DESKTOP_FAILED missing"
     if (( ! DESKTOP_INT )); then
       # 75: barbs.sh stopped because the internet went away.
-      if (( rc == 75 )) || { [[ "$DESKTOP_STATE" != "ok" ]] && ! is_online; }; then
+      if (( rc == 75 )) || { { (( rc != 0 )) || [[ "$DESKTOP_STATE" != "ok" ]]; } && ! is_online; }; then
         pauses=$((pauses + 1))
         if (( pauses <= 5 )) && pause_for_internet; then
           carry_wifi_profile "$target"
@@ -965,11 +1020,21 @@ desktop_stage() {
     if [[ "$DESKTOP_STATE" == "ok" ]]; then leave="Finish without the rest"; fi
     text="The base system is installed. Setting up the desktop stopped early.
 Try again carries on from there. Nothing will be erased."
-    if on_screen failure_menu "The desktop is not finished" "$text" yes "$leave"; then
-      pauses=0
-      continue
+    answer=0
+    on_screen failure_menu "The desktop is not finished" "$text" yes "$leave" || answer=$?
+    if (( answer == 0 )); then pauses=0; continue; fi
+    if (( answer == 1 )) && [[ "$DESKTOP_STATE" == "ok" ]]; then
+      # Leaving out some programs is fine; leaving out the settings (Bluetooth,
+      # tap to click, folders, ...) is not. They need no internet.
+      if [[ "$DESKTOP_SETUP" != "ok" ]]; then
+        stage 4 "Finishing the settings"
+        rm -f "$target/var/lib/pacman/db.lck"
+        artix-chroot "$target" /bin/bash -c 'BARBS_SETUP_ONLY=1 bash /root/barbs.sh </dev/null' || note "the settings step ended early"
+        read_desktop_status "$target/root/barbs-status"
+      fi
+    else
+      DESKTOP_GAVE_UP=1; DESKTOP_STATE=incomplete
     fi
-    if [[ "$DESKTOP_STATE" != "ok" ]]; then DESKTOP_GAVE_UP=1; fi
     break
   done
   trap 'exit 130' INT
@@ -1106,6 +1171,7 @@ ensure_online
 if tui_available; then
   TERM="$(box_term)" whiptail --backtitle "Aegix Linux installer" --title "Aegix Linux" --infobox -- "Getting ready..." 7 40 || true
   pacman -Sy --noconfirm parted cryptsetup btrfs-progs >> "$INSTALL_NOTES" 2>&1 \
+    || { command -v parted && command -v cryptsetup && command -v mkfs.btrfs; } >> "$INSTALL_NOTES" 2>&1 \
     || error_exit "Could not download the tools the installer needs. Details: $INSTALL_NOTES"
 else
   log "Installing required packages..."
@@ -1160,7 +1226,10 @@ else
 
   printf "\nAvailable disks:\n"; printf "  %s\n" "${DEV_CHOICES[@]}"; printf "\n"
   mapfile -t DEV_NAMES < <(printf '%s\n' "${DEV_CHOICES[@]}" | awk '{print $1}')
+  declare -A DEV_IDS=()
+  for dev in "${DEV_NAMES[@]}"; do DEV_IDS[$dev]="$(disk_id "$dev")"; done
   choose_disk selected_device "${DEV_NAMES[@]}"
+  DISK_ID="${DEV_IDS[$selected_device]}"
 
   prompt_hostname HOSTNAME aegix
   prompt_username NEWUSER aegix
@@ -1173,6 +1242,7 @@ fi
 quiet_start
 stage 1 "Preparing the disk"
 release_target
+check_released
 
 ### -------------------------------
 ### download installation files
@@ -1183,16 +1253,15 @@ cd "$WORK_DIR"
 log "Gathering BARBS, program list, and backgrounds in ${WORK_DIR}..."
 # Prefer the copies baked into this ISO (they match the ISO's skel and package
 # set exactly); fall back to the website only when the ISO copy is absent.
-if [[ -f /root/barbs.sh ]]; then
-  cp /root/barbs.sh . && log "Using barbs.sh from ISO"
-else
-  curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/barbs.sh || warn "Failed to download barbs.sh (will skip desktop environment)"
-fi
-if [[ -f /root/aegix-programs.csv ]]; then
-  cp /root/aegix-programs.csv . && log "Using aegix-programs.csv from ISO"
-else
-  curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/aegix-programs.csv || warn "Failed to download aegix-programs.csv"
-fi
+for f in barbs.sh aegix-programs.csv; do
+  if [[ -f "/root/$f" ]]; then
+    cp "/root/$f" . && log "Using $f from ISO"
+  else
+    curl -fL --connect-timeout 10 --max-time 90 -o "$f" "${AEGIX_BASE_URL}/$f" || rm -f "$f"
+  fi
+done
+# Without these there is no desktop: find out now, while nothing is erased.
+setup_files_ok . || error_exit "Could not get the desktop setup files. Nothing was erased."
 curl -L --connect-timeout 10 --max-time 90 -o aegix-bg.jpg ${AEGIX_BASE_URL}/images/ndh_aurora_mason.jpg || warn "Failed to download desktop background"
 curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/images/mt-aso-penguin.png || warn "Failed to download GRUB background"
 
@@ -1201,6 +1270,7 @@ curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/images/mt-aso-peng
 ### -------------------------------
 ESP_END_MIB=$((1 + ESP_SIZE_MIB))
 check_same_disk
+ERASED_ID="$DISK_ID"
 
 if [[ "$BOOT_MODE" == "uefi" ]]; then
   log "Partitioning $selected_device (GPT, ESP ${ESP_SIZE_MIB}MiB)..."
@@ -1227,6 +1297,7 @@ fi
 sleep 2
 
 log "Formatting boot partition as FAT32..."
+check_same_disk
 mkfs.fat -F32 -n EFI "$boot_partition"
 
 ### -------------------------------
@@ -1234,6 +1305,7 @@ mkfs.fat -F32 -n EFI "$boot_partition"
 ### -------------------------------
 if [[ "$USE_LUKS" =~ ^[Yy]$ ]]; then
   log "Setting up LUKS on $root_partition..."
+  check_same_disk
   printf "%s" "$LUKS_PASS" | cryptsetup luksFormat --type luks2 "$root_partition" -q --batch-mode --pbkdf argon2id --iter-time 3000 --use-urandom --label AEGIX_ROOT --cipher aes-xts-plain64 --key-size 512 --hash sha512
   printf "%s" "$LUKS_PASS" | cryptsetup open "$root_partition" "$ROOT_MAPPER_NAME" -q --key-file -
   MAPPED_ROOT="/dev/mapper/${ROOT_MAPPER_NAME}"
@@ -1282,7 +1354,7 @@ PKGS_FS=(dosfstools e2fsprogs btrfs-progs)
 PKGS_MISC=(openssh cryptsetup lvm2 brightnessctl htop networkmanager inetutils)
 PKGS_RUNIT=(runit elogind-runit networkmanager-runit openssh-runit openntpd openntpd-runit cronie cronie-runit lvm2-runit)
 
-install_base "${PKGS_BASE[@]}" "${PKGS_FS[@]}" "${PKGS_MISC[@]}" "${PKGS_RUNIT[@]}"
+install_base /mnt "${PKGS_BASE[@]}" "${PKGS_FS[@]}" "${PKGS_MISC[@]}" "${PKGS_RUNIT[@]}"
 
 carry_wifi_profile /mnt
 
@@ -1490,11 +1562,18 @@ grub-mkconfig -o /boot/grub/grub.cfg
 
 log "Done inside chroot."
 CHROOT_EOF
+# Set for good now; no later program needs to inherit them.
+export -n USERPASS ROOTPASS LUKS_PASS
 
 # The desktop, in a stage of its own so that it can be resumed.
 desktop_stage /mnt
 
-artix-chroot /mnt /bin/bash -euo pipefail << LOGIN_EOF || warn "Could not finish the login settings"
+# The login settings. Without a usable desktop there is nothing to go straight
+# to; and if they fail, the closing screen must not promise it.
+unset BARBS_PASS
+[[ "$DESKTOP_STATE" == "ok" ]] || AUTOLOGIN=no
+login_settings() {
+  artix-chroot /mnt /bin/bash -euo pipefail << LOGIN_EOF
 $(declare -f enable_keyring_login)
 $(declare -f enable_autologin)
 # The desktop stage installed gnome-keyring: unlock it at login.
@@ -1502,6 +1581,8 @@ enable_keyring_login
 # Straight to the desktop after the disk password, when that was chosen.
 if [[ "\${AUTOLOGIN}" == "yes" ]]; then enable_autologin "\${NEWUSER}"; fi
 LOGIN_EOF
+}
+login_settings || login_settings || { warn "Could not finish the login settings"; AUTOLOGIN=no; }
 
 # Fix fstab for timeshift compatibility if using btrfs
 if [[ "$FS_TYPE" == "btrfs" ]]; then

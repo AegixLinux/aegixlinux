@@ -101,6 +101,8 @@ log_message() {
 # install.sh reads the result from /root/barbs-status to decide what its
 # closing screen says: "installed" only when the desktop can actually start.
 failed_packages=()
+# ok once finish_setup has run to its end.
+SETUP_STATE=incomplete
 
 # desktop_usable USER: X, the suckless programs and the user's X config exist.
 desktop_usable() {
@@ -122,7 +124,7 @@ write_status() {
         failed="$(printf '%s' "$missing" | grep -c . || true)"
         [ -z "$missing" ] || printf 'NOT INSTALLED: %s\n' $missing >> "${ERROR_LOG:-/dev/null}"
     fi
-    printf 'desktop=%s\nfailed=%s\n' "$state" "$failed" > "$2"
+    printf 'desktop=%s\nfailed=%s\nsetup=%s\n' "$state" "$failed" "$SETUP_STATE" > "$2"
 }
 
 # status_on_exit USER FILE: report the result however the script ends. This
@@ -142,14 +144,18 @@ BARBS_LIST="${BARBS_LIST:-/root/aegix-programs.csv}"
 already_done() { [ -n "${BARBS_USER:-}" ] && grep -qxF -- "$1" "$BARBS_DONE" 2>/dev/null; }
 mark_done() { [ -z "${BARBS_USER:-}" ] || printf '%s\n' "$1" >> "$BARBS_DONE"; }
 
-# Same check as is_online in install.sh (a test compares them).
+# Same check as is_online in install.sh (a test compares them). Names must
+# resolve in here too: changing networks can leave this chroot with the old
+# network's name server. Stopping helps then, because install.sh starts us
+# again with the current one.
 net_online() {
   local body
   if body="$(curl -sS -m 6 http://ping.archlinux.org/nm-check.txt 2>/dev/null)"; then
     [[ "$body" == "NetworkManager is online"* ]]
     return
   fi
-  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1
+  ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 || return 1
+  timeout 10 getent hosts archlinux.org >/dev/null 2>&1 || timeout 10 getent hosts github.com >/dev/null 2>&1
 }
 
 # missing_programs: every program on the list that is not installed yet.
@@ -165,16 +171,10 @@ missing_programs() {
 # this the script would lose one program and carry on with the next.
 stop_on_ctrl_c() { trap 'exit 130' INT; }
 
-# net_ok: online, and names resolve in here. Changing networks can leave this
-# chroot with the old network's name server: the internet is up, yet every
-# download fails. Stopping helps then, because install.sh starts us again with
-# the current one.
-net_ok() { net_online && { getent hosts archlinux.org || getent hosts github.com; } >/dev/null 2>&1; }
-
 # net_back: true when the internet works, or comes back within half a minute.
 net_back() {
     local start=$SECONDS
-    while ! net_ok; do
+    while ! net_online; do
         [ $((SECONDS - start)) -lt "${AEGIX_NET_WAIT:-30}" ] || return 1
         whiptail --title "${BOX_TITLE:-}" --infobox "The internet connection dropped. Waiting for it to come back..." 8 70
         sleep 1
@@ -202,6 +202,11 @@ stop_offline() {
 #==============================================================================
 # PACKAGE MANAGEMENT FUNCTIONS
 #==============================================================================
+
+# git never asks for a name or password here, and gives up on a download that
+# has stalled for a minute, so a dropped connection is noticed.
+GIT_LIMITS=(GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60)
+git_as_user() { sudo -u "${user_name}" env "${GIT_LIMITS[@]}" git "$@"; }
 
 # Install a package using pacman
 pacman_install() {
@@ -262,15 +267,15 @@ manual_install() {
     whiptail --infobox "Installing \"$1\", ${WORD_HELPER}..." 7 60
     sudo -u "${user_name}" mkdir -p "${src_repo_dir}/$1"
 
-    sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 --single-branch \
+    git_as_user -C "${src_repo_dir}" clone --depth 1 --single-branch \
         --no-tags -q "https://aur.archlinux.org/$1.git" "${src_repo_dir}/$1" ||
         {
             cd "${src_repo_dir}/$1" || return 1
-            sudo -u "${user_name}" git pull --force origin HEAD
+            git_as_user pull --force origin HEAD
         }
 
     cd "${src_repo_dir}/$1" || exit 1
-    sudo -u "${user_name}" makepkg --noconfirm -si >> "${LOG_FILE}" 2>&1 || return 1
+    sudo -u "${user_name}" env "${GIT_LIMITS[@]}" makepkg --noconfirm -si >> "${LOG_FILE}" 2>&1 || return 1
 }
 
 # Install from official repositories
@@ -297,11 +302,11 @@ git_make_install() {
     whiptail --title "$BOX_TITLE" \
         --infobox "Installing \`$program_name\` ($n of $user_program_count)${WORD_GIT}. $(basename "$1") $2$(tip_line)" 12 70
 
-    sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 --single-branch \
+    git_as_user -C "${src_repo_dir}" clone --depth 1 --single-branch \
         --no-tags -q "$1" "${dir}" >> "${LOG_FILE}" 2>&1 ||
         {
             cd "${dir}" || return 1
-            sudo -u "${user_name}" git pull --force origin HEAD >> "${LOG_FILE}" 2>&1
+            git_as_user pull --force origin HEAD >> "${LOG_FILE}" 2>&1
         }
 
     cd "${dir}" || exit 1
@@ -328,7 +333,7 @@ aur_repo_install() {
         return 0
     fi
 
-    if sudo -u "${user_name}" ${AUR_HELPER} -S --noconfirm "$1" >> "${LOG_FILE}" 2>&1; then
+    if sudo -u "${user_name}" env "${GIT_LIMITS[@]}" ${AUR_HELPER} -S --noconfirm "$1" >> "${LOG_FILE}" 2>&1; then
         log_message "SUCCESS: $1" | tee -a "${INSTALL_LOG}"
         return 0
     else
@@ -395,7 +400,7 @@ installation_loop() {
         # the internet, or stop so install.sh can bring it back.
         if install_program "$tag" "$program" "$comment"; then
             mark_done "$tag,$program"
-        elif [ -n "${BARBS_USER:-}" ] && { ! net_ok || [ "$kind" = "OFFICIAL" ]; }; then
+        elif [ -n "${BARBS_USER:-}" ] && { ! net_online || [ "$kind" = "OFFICIAL" ]; }; then
             # Repository packages get a second try even when the internet is
             # there: a short dropout may already be over.
             net_back || stop_offline
@@ -445,7 +450,7 @@ gohan_install() {
     chown "${user_name}:wheel" "$dir" "$2"
 
     # Clone repository
-    sudo -u "${user_name}" git -C "${src_repo_dir}" clone --depth 1 \
+    git_as_user -C "${src_repo_dir}" clone --depth 1 \
         --single-branch --no-tags -q --recursive -b "$branch" \
         --recurse-submodules "$1" "$dir"
 
@@ -458,7 +463,7 @@ vim_plugin_install() {
     whiptail --infobox "Installing neovim plugins..." 7 60
 
     mkdir -p "/home/${user_name}/.config/nvim/autoload"
-    curl -Ls "https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim" > "/home/${user_name}/.config/nvim/autoload/plug.vim"
+    curl -Lsf --connect-timeout 10 --max-time 90 "https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim" > "/home/${user_name}/.config/nvim/autoload/plug.vim"
     chown -R "${user_name}:wheel" "/home/${user_name}/.config/nvim"
     sudo -u "${user_name}" nvim --headless +"PlugInstall --sync" +qa < /dev/null
 }
@@ -663,61 +668,9 @@ configure_sudo() {
 # MAIN EXECUTION
 #==============================================================================
 
-main() {
-    # Initialize log files
-    > "${LOG_FILE}"
-    > "${ERROR_LOG}"
-    > "${INSTALL_LOG}"
-
-    log_message "BARBS v20260304.1 - Enhanced Logging Version" | tee -a "${INSTALL_LOG}"
-    log_message "Log files: ${LOG_FILE}, ${ERROR_LOG}, ${INSTALL_LOG}" | tee -a "${INSTALL_LOG}"
-
-    # Download program list if needed
-    if [ ! -f "/root/aegix-programs.csv" ]; then
-        log_message "Downloading program list..."
-        curl -L https://aegixlinux.org/aegix-programs.csv -o /root/aegix-programs.csv
-    fi
-    user_programs_to_install="/root/aegix-programs.csv"
-
-    # If called from install.sh, use pre-set user credentials
-    if [ -n "${BARBS_USER:-}" ] && [ -n "${BARBS_PASS:-}" ]; then
-        log_message "Running from install.sh, using pre-configured user: ${BARBS_USER}"
-        user_name="${BARBS_USER}"
-        pass1="${BARBS_PASS}"
-        status_on_exit "${user_name}" /root/barbs-status
-        stop_on_ctrl_c
-    else
-        # Standalone mode: prompt for user info
-        welcome_message || error "User exited."
-        get_user_and_pw || error "User exited."
-        user_check || error "User exited."
-        pre_install_message || error "User exited."
-    fi
-
-    # System preparation
-    refresh_keys || error "Error refreshing keyring. Consider doing so manually."
-
-    # Install required base packages
-    log_message "Installing required base packages..."
-    for pkg in curl ca-certificates base-devel git zsh; do
-        whiptail --title "Installing Required Packages" \
-            --infobox "Installing \`$pkg\` which is required to install and configure other programs." 8 70
-        pacman_install "$pkg"
-    done
-
-    # User setup
-    add_user_and_pw || error "Error adding username and/or password."
-
-    # System configuration
-    configure_sudo
-    configure_pacman
-
-    # Install AUR helper
-    manual_install ${AUR_HELPER} || error "Failed to install AUR helper."
-
-    # Install user programs
-    installation_loop
-
+# finish_setup: everything that is not a program: the user's files, services,
+# clock, touchpad, sudo. Safe to run more than once.
+finish_setup() {
     # Install configuration files. When the target /etc/skel carries the Aegix
     # dotfiles (seeded from the ISO by install.sh), useradd -m has already
     # populated the home and gohan is not consulted: the ISO is the single
@@ -772,6 +725,80 @@ main() {
     visudo -cf /etc/sudoers.d/01-aegix-wheel >> "${LOG_FILE}" 2>&1 ||
         { log_message "ERROR: sudoers drop-in invalid, removing" | tee -a "${ERROR_LOG}"
           rm -f /etc/sudoers.d/01-aegix-wheel; }
+
+    SETUP_STATE=ok
+}
+
+main() {
+    # Initialize log files. A resumed run adds to the full logs; the error log
+    # always describes the last run.
+    if [ -z "${BARBS_USER:-}" ]; then
+        > "${LOG_FILE}"
+        > "${INSTALL_LOG}"
+    fi
+    > "${ERROR_LOG}"
+
+    log_message "BARBS v20260304.1 - Enhanced Logging Version" | tee -a "${INSTALL_LOG}"
+    log_message "Log files: ${LOG_FILE}, ${ERROR_LOG}, ${INSTALL_LOG}" | tee -a "${INSTALL_LOG}"
+
+    # Download program list if needed
+    if [ ! -f "/root/aegix-programs.csv" ]; then
+        log_message "Downloading program list..."
+        curl -Lf --connect-timeout 10 --max-time 90 https://aegixlinux.org/aegix-programs.csv -o /root/aegix-programs.csv
+    fi
+    user_programs_to_install="/root/aegix-programs.csv"
+
+    # install.sh asks for just the settings when the person finishes without
+    # some of the programs.
+    if [ -n "${BARBS_USER:-}" ] && [ "${BARBS_SETUP_ONLY:-0}" = 1 ]; then
+        user_name="${BARBS_USER}"
+        status_on_exit "${user_name}" /root/barbs-status
+        stop_on_ctrl_c
+        finish_setup
+        return 0
+    fi
+
+    # If called from install.sh, use pre-set user credentials
+    if [ -n "${BARBS_USER:-}" ] && [ -n "${BARBS_PASS:-}" ]; then
+        log_message "Running from install.sh, using pre-configured user: ${BARBS_USER}"
+        user_name="${BARBS_USER}"
+        pass1="${BARBS_PASS}"
+        unset BARBS_PASS   # the programs built below need not see it
+        status_on_exit "${user_name}" /root/barbs-status
+        stop_on_ctrl_c
+    else
+        # Standalone mode: prompt for user info
+        welcome_message || error "User exited."
+        get_user_and_pw || error "User exited."
+        user_check || error "User exited."
+        pre_install_message || error "User exited."
+    fi
+
+    # System preparation
+    refresh_keys || error "Error refreshing keyring. Consider doing so manually."
+
+    # Install required base packages
+    log_message "Installing required base packages..."
+    for pkg in curl ca-certificates base-devel git zsh; do
+        whiptail --title "Installing Required Packages" \
+            --infobox "Installing \`$pkg\` which is required to install and configure other programs." 8 70
+        pacman_install "$pkg"
+    done
+
+    # User setup
+    add_user_and_pw || error "Error adding username and/or password."
+
+    # System configuration
+    configure_sudo
+    configure_pacman
+
+    # Install AUR helper
+    manual_install ${AUR_HELPER} || error "Failed to install AUR helper."
+
+    # Install user programs
+    installation_loop
+
+    finish_setup
 
     # Display completion message (install.sh shows its own closing screen)
     [ -n "${BARBS_USER:-}" ] || finale

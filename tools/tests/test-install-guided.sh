@@ -14,6 +14,7 @@ ok "install.sh has the guided questions block" '[ -n "$guided" ]'
 # Fake disks: an internal SSD with Linux, the 64 GB install stick, an 8 GB
 # stick, a USB drive with Windows, an SD card with files, an empty SSD, a loop.
 fake lsblk 'case "$*" in
+  "-dbnP -o SIZE,MODEL,SERIAL,WWN "*) "$0" -dpnb -P -o NAME,SIZE,TRAN,RM,MODEL,TYPE | grep "NAME=\"$4\"" | sed "s/.* \(SIZE=\"[^\"]*\"\) .* \(MODEL=\"[^\"]*\"\) .*/\1 \2 SERIAL=\"S1\" WWN=\"\"/" ;;
   "-dpnb -P -o NAME,SIZE,TRAN,RM,MODEL,TYPE") [ -e "$T/nodisks" ] && exit 0; cat <<X
 NAME="/dev/nvme0n1" SIZE="512110190592" TRAN="nvme" RM="0" MODEL="SAMSUNG MZVLB512" TYPE="disk"
 NAME="/dev/sda" SIZE="64000000000" TRAN="usb" RM="1" MODEL="Cruzer Glide" TYPE="disk"
@@ -51,10 +52,10 @@ SHOW='echo "DISK=$selected_device USER=$NEWUSER HOST=$HOSTNAME TZ=$HOST_TZ"; ech
 
 echo "disk list"
 g 'list_disks'
-ok "internal disk with Linux is described"   'grep -qxF "/dev/nvme0n1|512 GB|Internal drive|SAMSUNG MZVLB512|has Linux on it" "$T/out"'
-ok "USB drive with Windows is described"     'grep -qxF "/dev/sdc|1.0 TB|USB drive|Portable SSD|has Windows on it" "$T/out"'
+ok "internal disk with Linux is described"   'grep -qF "/dev/nvme0n1|512 GB|Internal drive|SAMSUNG MZVLB512|has Linux on it|" "$T/out"'
+ok "USB drive with Windows is described"     'grep -qF "/dev/sdc|1.0 TB|USB drive|Portable SSD|has Windows on it|" "$T/out"'
 ok "SD card with files is described"         'grep -qF "/dev/mmcblk0|256 GB|SD card||has files on it" "$T/out"'
-ok "an empty disk says so"                   'grep -qxF "/dev/nvme1n1|2.0 TB|Internal drive|PNY CS1030|empty" "$T/out"'
+ok "an empty disk says so"                   'grep -qF "/dev/nvme1n1|2.0 TB|Internal drive|PNY CS1030|empty|" "$T/out"'
 ok "the install USB stick is never offered"  '! grep -q "/dev/sda|" "$T/out"'
 ok "disks under 20 GB are not offered"       '! grep -q "/dev/sdb|" "$T/out"'
 ok "loop devices are not offered"            '! grep -q "loop0" "$T/out"'

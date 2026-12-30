@@ -24,7 +24,7 @@ full() {
     ln -s "$(command -v seq)" "$T/cmds/seq"
     touch "$T/home/sam/.config/x11/xinitrc"
 }
-is() { [ "$(tr '\n' ' ' < "$T/status")" = "$1 " ]; }
+is() { [ "$(grep -v '^setup=' "$T/status" | tr '\n' ' ')" = "$1 " ]; }
 
 full; status 0
 ok "everything present: desktop=ok failed=0"   '[ $rc = 0 ] && is "desktop=ok failed=0"'
@@ -46,6 +46,47 @@ PATH="$T/cmds:/usr/bin:/bin" BARBS_USER=sam BARBS_DONE="$T/done" BARBS_LIST="$T/
     status_on_exit sam '$T/status'
     exit 1" < /dev/null > "$T/out" 2>&1
 ok "stopped before the list was finished: counts and lists what is missing" 'is "desktop=ok failed=2" && grep -q "two" "$T/err" && grep -q "three" "$T/err"'
+
+ok "unfinished settings are reported"            'grep -qx "setup=incomplete" "$T/status"'
+
+echo "the settings part"
+main="$(awk '/^main\(\)/,/^}/' "$BARBS")"
+# m ENV: run main with every worker faked; $T/ran lists what ran
+m() {
+    : > "$T/ran"; mkdir -p "$T/r"
+    env "$@" BARBS_USER=sam BARBS_PASS=pw BARBS_LIST="$T/list.csv" BARBS_DONE="$T/done" BARBS_HOME_BASE="$T/home" PATH="$T/cmds:/usr/bin:/bin" timeout 10 /bin/bash -c "
+    set -e
+    LOG_FILE=$T/r/l ERROR_LOG=$T/r/e INSTALL_LOG=$T/r/i AUR_HELPER=yay
+    $block
+    $rb
+    ran() { echo \"\$*\" >> $T/ran; }; log_message() { :; }; whiptail() { :; }; error() { exit 1; }; pacman_install() { :; }; curl() { :; }
+    refresh_keys() { ran keys; }; add_user_and_pw() { ran \"user \$(env | grep -c BARBS_PASS || true)\"; }; configure_sudo() { :; }; configure_pacman() { :; }; manual_install() { :; }
+    installation_loop() { ran programs; }; finish_setup() { ran settings; [ ! -e $T/badset ]; SETUP_STATE=ok; }
+    $(sed "s|/root/barbs-status|$T/status|" <<< "$main")
+    main" < /dev/null > "$T/out" 2>&1; rc=$?
+}
+full; m X=1
+ok "a full run does programs, then settings" '[ $rc = 0 ] && [ "$(grep -v user "$T/ran" | tr "\n" " ")" = "keys programs settings " ] && grep -qx setup=ok "$T/status"'
+ok "the login password is not passed on to the programs" 'grep -qx "user 0" "$T/ran"'
+m BARBS_SETUP_ONLY=1
+ok "the settings can run alone" '[ $rc = 0 ] && [ "$(cat "$T/ran")" = settings ] && grep -qx setup=ok "$T/status"'
+touch "$T/badset"; m BARBS_SETUP_ONLY=1; rm "$T/badset"
+ok "settings that fail are reported as such" '[ $rc != 0 ] && grep -qx setup=incomplete "$T/status"'
+ok "every setting is in that part" '(for f in configure_dbus configure_touchpad setup_user_directories configure_24hour_time bluetoothd 01-aegix-wheel; do awk "/^finish_setup\(\)/,/^}/" "$BARBS" | grep -q "$f" || exit 1; done)'
+
+# The real settings step, on a copy of the paths it writes to.
+fin="$(awk '/^finish_setup\(\)/,/^}/' "$BARBS" | sed "s|/home/|$T/h/|g; s|/etc/|$T/e/|g")"
+mkdir -p "$T/h/sam/.config/x11" "$T/e/sudoers.d" "$T/e/runit/sv/bluetoothd" "$T/e/runit/runsvdir/default"; touch "$T/h/sam/.config/x11/xinitrc"
+printf 'keep me\n%%wheel ALL=(ALL) NOPASSWD: ALL\n' > "$T/e/sudoers"; touch "$T/e/sudoers.d/barbs-temp"
+/bin/bash -c "
+    set -e
+    LOG_FILE=$T/r/l ERROR_LOG=$T/r/e INSTALL_LOG=$T/r/i user_name=sam SETUP_STATE=incomplete
+    log_message() { echo \"\$1\"; }; sudo() { shift 2; \"\$@\"; }; chsh() { :; }; visudo() { :; }
+    vim_plugin_install() { return 1; }; for f in disable_terminal_beep configure_24hour_time configure_dbus configure_touchpad setup_user_directories; do eval \"\$f() { :; }\"; done
+    $fin
+    finish_setup; chmod u+w $T/e/sudoers.d/01-aegix-wheel  # root would not need this
+    finish_setup; echo state=\$SETUP_STATE" < /dev/null > "$T/out" 2>&1
+ok "a failed editor plugin does not stop the settings, and they can run twice" 'grep -qx state=ok "$T/out" && [ -L "$T/e/runit/runsvdir/default/bluetoothd" ] && [ "$(cat "$T/e/sudoers")" = "keep me" ] && [ -s "$T/e/sudoers.d/01-aegix-wheel" ] && [ ! -e "$T/e/sudoers.d/barbs-temp" ]'
 
 echo "a late failure still reports"
 full

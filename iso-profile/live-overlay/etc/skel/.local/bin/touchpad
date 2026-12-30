@@ -26,7 +26,8 @@ if [ "$want" = toggle ]; then
     done
 fi
 
+[ "$want" = on ] && action=enable || action=disable
 for id in $pads; do
-    if [ "$want" = on ]; then xinput enable "$id"; else xinput disable "$id"; fi
+    xinput "$action" "$id" || { say "Could not turn the touchpad $want"; exit 1; }
 done
 say "Touchpad $want"

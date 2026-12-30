@@ -13,6 +13,7 @@ ok "install.sh has the network helpers block" '[ -n "$block" ]'
 # Online when $T/online exists. The fake helper answers with the next exit
 # code in $T/helper_rcs, and gets us online on a 0 when $T/helper_works exists.
 fake ping '[ -e "$T/online" ]'
+fake getent '[ ! -e "$T/nodns" ]'
 fake curl 'if [ -e "$T/portal" ]; then echo "<html>sign in</html>"; exit 0; fi
 [ -e "$T/online" ] && echo "NetworkManager is online"'
 cat > "$T/helper" <<'X'
@@ -89,6 +90,12 @@ rm -rf "$T/new"; printf '802-3-ethernet:%s\n' "$T/live/Wired.nmconnection" > "$T
 ok "no Wi-Fi in use: copies nothing, no error" '[ $rc = 0 ] && [ ! -e "$D" ]'
 rm -rf "$T/new"; printf '802-11-wireless:%s\n' "$T/live/gone.nmconnection" > "$T/active_cons"; carry
 ok "unreadable profile: warning, no failure"   '[ $rc = 0 ] && grep -q "^WARN:" "$T/out"'
+
+touch "$T/online" "$T/nodns"; mkdir -p "$T/nc"; printf '#!/bin/bash\nexit 6\n' > "$T/nc/curl"; chmod +x "$T/nc/curl"
+o() { PATH="$T/nc:$FAKE_BIN:$PATH" bash -c "$block
+is_online"; }
+ok "a dead name server is not online, even when ping works" '! o'
+rm "$T/nodns"; ok "ping and names together are" 'o'
 
 echo "wired into install.sh"
 ok "old hard stop is gone"                     '! grep -qF "error_exit \"No internet connection detected\"" "$INSTALL"'
