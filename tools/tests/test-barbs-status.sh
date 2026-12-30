@@ -61,7 +61,7 @@ m() {
     $rb
     ran() { echo \"\$*\" >> $T/ran; }; log_message() { :; }; whiptail() { :; }; error() { exit 1; }; pacman_install() { :; }; curl() { :; }
     refresh_keys() { ran keys; }; add_user_and_pw() { ran \"user \$(env | grep -c BARBS_PASS || true)\"; }; configure_sudo() { :; }; configure_pacman() { :; }; manual_install() { :; }
-    installation_loop() { ran programs; }; finish_setup() { ran settings; [ ! -e $T/badset ]; SETUP_STATE=ok; }
+    installation_loop() { ran programs; }; finish_setup() { ran settings; env | grep BARBS_PASS >> $T/ran || true; [ ! -e $T/badset ]; SETUP_STATE=ok; }
     $(sed "s|/root/barbs-status|$T/status|" <<< "$main")
     main" < /dev/null > "$T/out" 2>&1; rc=$?
 }
@@ -84,9 +84,21 @@ printf 'keep me\n%%wheel ALL=(ALL) NOPASSWD: ALL\n' > "$T/e/sudoers"; touch "$T/
     log_message() { echo \"\$1\"; }; sudo() { shift 2; \"\$@\"; }; chsh() { :; }; visudo() { :; }
     vim_plugin_install() { return 1; }; for f in disable_terminal_beep configure_24hour_time configure_dbus configure_touchpad setup_user_directories; do eval \"\$f() { :; }\"; done
     $fin
-    finish_setup; chmod u+w $T/e/sudoers.d/01-aegix-wheel  # root would not need this
+    finish_setup; SETUP_STATE=incomplete
     finish_setup; echo state=\$SETUP_STATE" < /dev/null > "$T/out" 2>&1
 ok "a failed editor plugin does not stop the settings, and they can run twice" 'grep -qx state=ok "$T/out" && [ -L "$T/e/runit/runsvdir/default/bluetoothd" ] && [ "$(cat "$T/e/sudoers")" = "keep me" ] && [ -s "$T/e/sudoers.d/01-aegix-wheel" ] && [ ! -e "$T/e/sudoers.d/barbs-temp" ]'
+
+s2() { /bin/bash -c "
+    set -e; LOG_FILE=$T/r/l ERROR_LOG=$T/r/e INSTALL_LOG=$T/r/i user_name=sam SETUP_STATE=incomplete BARBS_SETUP_ONLY=1
+    log_message() { echo \"\$1\"; }; sudo() { shift 2; \"\$@\"; }; chsh() { :; }; visudo() { [ ! -e $T/badsudo ]; }
+    vim_plugin_install() { echo WENT-ONLINE; }; for f in disable_terminal_beep configure_24hour_time configure_dbus configure_touchpad setup_user_directories; do eval \"\$f() { :; }\"; done
+    $fin
+    finish_setup; echo state=\$SETUP_STATE" < /dev/null > "$T/out" 2>&1; }
+s2; ok "a settings-only run does not go online" 'grep -qx state=ok "$T/out" && ! grep -q WENT-ONLINE "$T/out"'
+rm -f "$T/e/sudoers.d/01-aegix-wheel"; touch "$T/e/sudoers.d/barbs-temp" "$T/badsudo"; s2; rm "$T/badsudo"
+ok "a refused sudo rule is reported, and the working one stays" 'grep -qx state=incomplete "$T/out" && [ -e "$T/e/sudoers.d/barbs-temp" ] && [ ! -e "$T/e/sudoers.d/01-aegix-wheel" ] && [ ! -e "$T/e/sudoers.d/01-aegix-wheel.new" ]'
+rmdir "$T/e/runit/sv/bluetoothd"; s2; mkdir "$T/e/runit/sv/bluetoothd"
+ok "missing Bluetooth is reported" 'grep -qx state=incomplete "$T/out"'
 
 echo "a late failure still reports"
 full

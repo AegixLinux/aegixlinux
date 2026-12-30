@@ -370,8 +370,11 @@ GQ_HOST="${GQ_HOST:-aegix}"
 DISK_LABEL="${DISK_LABEL:-}"
 DISK_SHORT="${DISK_SHORT:-}"
 DISK_ID="${DISK_ID:-}"
-# The disk a failed attempt had already started to erase, if any.
-ERASED_ID="${ERASED_ID:-}"
+# The disks earlier tries had started on, one per line, without the plug-in
+# counter: a replugged disk is still the disk that was erased.
+ERASED_IDS="${ERASED_IDS:-}"
+mark_erased() { ERASED_IDS+="${DISK_ID% SEQ=*}"$'\n'; }
+was_erased() { [[ -n "$DISK_ID" ]] && grep -qxF -- "${DISK_ID% SEQ=*}" <<< "$ERASED_IDS"; }
 
 gq() { local t="$1"; shift; whiptail --backtitle "Aegix Linux installer" --title "$t" "$@" 3>&1 1>&2 2>&3; }
 gq_msg() { whiptail --backtitle "Aegix Linux installer" --title "$1" --msgbox -- "$2" 13 70 1>&2; }
@@ -418,18 +421,27 @@ list_disks() {
 # model, serial number, WWN, and the kernel's own counter, which goes up each
 # time a disk is plugged in. Empty when the disk cannot be read.
 disk_id() {
-  local id
+  local id seq
   id="$(lsblk -dbnP -o SIZE,MODEL,SERIAL,WWN "$1" 2>/dev/null)" || return 0
   [[ -n "$id" ]] || return 0
-  printf '%s SEQ=%s\n' "$id" "$(cat "${AEGIX_SYSBLOCK:-/sys/class/block}/${1##*/}/diskseq" 2>/dev/null || true)"
+  seq="$(cat "${AEGIX_SYSBLOCK:-/sys/class/block}/${1##*/}/diskseq" 2>/dev/null || true)"
+  # An old kernel has no counter. Then a serial number or WWN must do; with
+  # neither, two disks of one model could not be told apart.
+  [[ -n "$seq" || "$id" != *' SERIAL="" WWN=""' ]] || return 0
+  printf '%s SEQ=%s\n' "$id" "$seq"
 }
 
 # same_disk: the chosen name still belongs to the disk that was chosen. A
 # replugged or failing disk can give its name to another one. Not knowing
 # counts as no.
-same_disk() { [[ -n "${DISK_ID:-}" && "$(disk_id "$selected_device")" == "$DISK_ID" ]]; }
+# same_disk [DEVICE ID]: by default the chosen disk.
+same_disk() {
+  local dev="${selected_device:-}" id="${DISK_ID:-}"
+  if (( $# )); then dev="$1"; id="$2"; fi
+  [[ -n "$id" && "$(disk_id "$dev")" == "$id" ]]
+}
 check_same_disk() {
-  same_disk || error_exit "$selected_device is not the disk that was chosen any more. Stopped before touching it."
+  same_disk || error_exit "$selected_device is not the disk that was chosen any more, so the installer stopped."
 }
 
 pick_disk() {
@@ -452,17 +464,16 @@ Disks smaller than 20 GB, and the USB stick you started from, are not offered."
 Everything on it will be erased, but only after you confirm at the end." 16 76 6 "${rows[@]}")" || rc=$?
     [[ "$rc" == 0 && -n "$choice" ]] || return 1
     # The identity comes from the same list the person read, so what the next
-    # screens call this disk and what gets erased cannot be two disks.
-    selected_device="$choice"; DISK_ID=""
+    # screens call this disk and what gets erased cannot be two disks. The
+    # disk chosen before stays chosen until this one has passed.
     while IFS='|' read -r name size kind model contents id; do
-      if [[ "$name" == "$choice" ]]; then
+      if [[ "$name" == "$choice" ]] && { [[ "${AEGIX_DEMO:-0}" == 1 ]] || same_disk "$name" "$id"; }; then
+        selected_device="$name"; DISK_ID="$id"
         DISK_LABEL="$size ${model:-disk} ($kind, $name)"
         DISK_SHORT="$size ${model:-disk}"
-        DISK_ID="$id"
+        return 0
       fi
     done <<< "$all"
-    if [[ "${AEGIX_DEMO:-0}" == 1 ]] || same_disk; then return 0; fi
-    selected_device=""; DISK_ID=""
     gq_msg "The disks changed" "A disk was plugged in or removed while the list was open.
 
 Please choose again."
@@ -578,7 +589,7 @@ review() {
     pwtext="one for everything"; [[ "$PASSWORD_MODE" == "one" ]] || pwtext="separate passwords"
     starttext="disk password, then your desktop"; [[ "$AUTOLOGIN" == "yes" ]] || starttext="disk password, then log in"
     erased="Nothing is erased yet."
-    if [[ -n "$ERASED_ID" && "$ERASED_ID" == "$DISK_ID" ]]; then erased="The last try already erased this disk. It will be erased again."; fi
+    if was_erased; then erased="An earlier try may have erased this disk. It will be erased again."; fi
     rc=0
     gq "Ready to install" --yes-button "Install" --no-button "Change something" --yesno -- "Aegix will be installed like this:
 
@@ -593,6 +604,12 @@ review() {
 $erased" 18 72 || rc=$?
     case "$rc" in
       0)
+        if [[ "${AEGIX_DEMO:-0}" != 1 ]] && ! same_disk; then
+          gq_msg "The disks changed" "The disk you chose is not there any more, or another disk has
+taken its place. Please choose again."
+          pick_disk || true
+          continue
+        fi
         if gq "Last check" --defaultno --yes-button "Erase and install" --no-button "Go back" --yesno -- "Everything on
 
   $DISK_LABEL
@@ -680,7 +697,7 @@ Please choose the disk again. Your other answers are kept."
     # Back on the first step: leave only if the user says so. Escape or no
     # answer at all also leaves, so this can never spin.
     rc=0; erased="Nothing has been changed on this computer."
-    if [[ -n "$ERASED_ID" ]]; then erased="An earlier try already erased the disk chosen then."; fi
+    if [[ -n "$ERASED_IDS" ]]; then erased="An earlier try may have erased the disk chosen then."; fi
     gq "Aegix Linux" --defaultno --yes-button "Leave" --no-button "Stay" --yesno -- "Leave the installer?
 
 $erased" 10 60 || rc=$?
@@ -740,7 +757,7 @@ finish_screen() {
     if [[ "${DESKTOP_SETUP:-ok}" != "ok" ]]; then
       body+="$(printf '\n%s' \
       '' \
-      'Not finished: Bluetooth, tap to click, user folders.')"
+      'Some settings are not finished, such as Bluetooth.')"
     fi
   else
     title="The desktop setup did not finish"
@@ -931,7 +948,7 @@ The full log is $INSTALL_NOTES" 23 76 3 "${rows[@]}" 3>&1 1>&2 2>&3)" || rc=$?
 # summary, where they can be changed. Used while nothing worth keeping is on
 # the disk; the passwords travel in the environment, which only root can read.
 retry_install() {
-  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT DISK_ID ERASED_ID NEWUSER USERPASS ROOTPASS LUKS_PASS
+  export AEGIX_RETRY=1 selected_device DISK_LABEL DISK_SHORT DISK_ID ERASED_IDS NEWUSER USERPASS ROOTPASS LUKS_PASS
   export GQ_HOST HOST_TZ PASSWORD_MODE AUTOLOGIN KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS
   cd /
   exec bash "$INSTALL_SELF"
@@ -1001,7 +1018,8 @@ desktop_stage() {
     # A package manager that was killed leaves its lock behind, and every
     # later install would fail on it. Nothing else uses this one.
     rm -f "$target/root/barbs-status" "$target/var/lib/pacman/db.lck"
-    artix-chroot "$target" /bin/bash -c 'bash /root/barbs.sh </dev/null' || rc=$?
+    # The password goes to this one run only; barbs.sh drops it at once.
+    BARBS_PASS="${USERPASS:-}" BARBS_SETUP_ONLY=0 artix-chroot "$target" /bin/bash -c 'bash /root/barbs.sh </dev/null' || rc=$?
     read_desktop_status "$target/root/barbs-status"
     note "desktop stage ended: exit $rc, desktop $DESKTOP_STATE, $DESKTOP_FAILED missing"
     if (( ! DESKTOP_INT )); then
@@ -1150,6 +1168,8 @@ enable_autologin() {
   fi
   return 0
 }
+# autologin_is_set USER CONF: the first console really will log USER in.
+autologin_is_set() { grep -qE -- "^[^#]*--autologin $1([^a-z0-9_-]|\$)" "$2" 2>/dev/null; }
 ### <<< autologin helpers
 
 ### -------------------------------
@@ -1221,15 +1241,18 @@ else
   # Typed questions, for a system without whiptail (install.sh fetched on its
   # own onto another live ISO).
   log "Detecting block devices..."
+  # Identities first, then the list the person reads: a disk swapped after
+  # this point no longer matches, and is refused before anything is written.
+  declare -A DEV_IDS=()
+  for dev in $(lsblk -dpno NAME | grep -E "/dev/(nvme|sd|vd|mmcblk)" || true); do DEV_IDS[$dev]="$(disk_id "$dev")"; done
   mapfile -t DEV_CHOICES < <(lsblk -dpno NAME,SIZE,MODEL | grep -E "/dev/(nvme|sd|vd|mmcblk)" || true)
   (( ${#DEV_CHOICES[@]} )) || error_exit "No suitable disks found."
 
   printf "\nAvailable disks:\n"; printf "  %s\n" "${DEV_CHOICES[@]}"; printf "\n"
   mapfile -t DEV_NAMES < <(printf '%s\n' "${DEV_CHOICES[@]}" | awk '{print $1}')
-  declare -A DEV_IDS=()
-  for dev in "${DEV_NAMES[@]}"; do DEV_IDS[$dev]="$(disk_id "$dev")"; done
   choose_disk selected_device "${DEV_NAMES[@]}"
-  DISK_ID="${DEV_IDS[$selected_device]}"
+  DISK_ID="${DEV_IDS[$selected_device]:-}"
+  check_same_disk
 
   prompt_hostname HOSTNAME aegix
   prompt_username NEWUSER aegix
@@ -1269,21 +1292,19 @@ curl -LO --connect-timeout 10 --max-time 90 ${AEGIX_BASE_URL}/images/mt-aso-peng
 ### partitioning (by boot mode)
 ### -------------------------------
 ESP_END_MIB=$((1 + ESP_SIZE_MIB))
-check_same_disk
-ERASED_ID="$DISK_ID"
-
+# One parted command for the whole table: with several, a disk swapped between
+# them would get the rest.
 if [[ "$BOOT_MODE" == "uefi" ]]; then
   log "Partitioning $selected_device (GPT, ESP ${ESP_SIZE_MIB}MiB)..."
-  parted -s -a optimal "$selected_device" mklabel gpt
-  parted -s -a optimal "$selected_device" mkpart ESP fat32 1MiB ${ESP_END_MIB}MiB
-  parted -s "$selected_device" set 1 esp on
+  table=(mklabel gpt mkpart ESP fat32 1MiB "${ESP_END_MIB}MiB" set 1 esp on)
 else
   log "Partitioning $selected_device (msdos, boot ${ESP_SIZE_MIB}MiB)..."
-  parted -s -a optimal "$selected_device" mklabel msdos
-  parted -s -a optimal "$selected_device" mkpart primary fat32 1MiB ${ESP_END_MIB}MiB
-  parted -s "$selected_device" set 1 boot on
+  table=(mklabel msdos mkpart primary fat32 1MiB "${ESP_END_MIB}MiB" set 1 boot on)
 fi
-parted -s -a optimal "$selected_device" mkpart primary ${ESP_END_MIB}MiB 100%
+table+=(mkpart primary "${ESP_END_MIB}MiB" 100%)
+mark_erased
+check_same_disk
+parted -s -a optimal "$selected_device" "${table[@]}"
 
 # choose partition names based on device type
 if [[ "$selected_device" =~ (nvme|mmcblk) ]]; then
@@ -1394,8 +1415,9 @@ fi
 
 # Copy BARBS files and backgrounds to new system
 log "Copying BARBS and backgrounds to new system..."
-[[ -f "$WORK_DIR/barbs.sh" ]] && cp "$WORK_DIR/barbs.sh" /mnt/root/ || warn "Failed to copy barbs.sh"
-[[ -f "$WORK_DIR/aegix-programs.csv" ]] && cp "$WORK_DIR/aegix-programs.csv" /mnt/root/ || warn "Failed to copy aegix-programs.csv"
+for f in barbs.sh aegix-programs.csv; do
+  { cp "$WORK_DIR/$f" /mnt/root/ && cmp -s "$WORK_DIR/$f" "/mnt/root/$f"; } || error_exit "Could not copy $f to the new system"
+done
 [[ -f "$WORK_DIR/aegix-bg.jpg" ]] && cp "$WORK_DIR/aegix-bg.jpg" /mnt/root/aegix-bg.jpg || warn "Failed to copy desktop background"
 [[ -f "$WORK_DIR/mt-aso-penguin.png" ]] && cp "$WORK_DIR/mt-aso-penguin.png" /mnt/root/ || warn "Failed to copy GRUB background"
 
@@ -1447,7 +1469,7 @@ install_uefi_boot() {
 # Export all variables needed in chroot
 export HOSTNAME NEWUSER USERPASS ROOTPASS HOST_TZ LOCALE KEYMAP XKB_LAYOUT XKB_VARIANT XKB_OPTIONS AUTOLOGIN
 export FS_TYPE USE_LUKS ROOT_MAPPER_NAME ROOT_UUID ESP_UUID BOOTLABEL selected_device BOOT_MODE
-export BARBS_USER="$NEWUSER" BARBS_PASS="$USERPASS"
+export BARBS_USER="$NEWUSER"
 
 log "Entering chroot for system config..."
 artix-chroot /mnt /bin/bash -euo pipefail << CHROOT_EOF
@@ -1570,7 +1592,6 @@ desktop_stage /mnt
 
 # The login settings. Without a usable desktop there is nothing to go straight
 # to; and if they fail, the closing screen must not promise it.
-unset BARBS_PASS
 [[ "$DESKTOP_STATE" == "ok" ]] || AUTOLOGIN=no
 login_settings() {
   artix-chroot /mnt /bin/bash -euo pipefail << LOGIN_EOF
@@ -1582,7 +1603,10 @@ enable_keyring_login
 if [[ "\${AUTOLOGIN}" == "yes" ]]; then enable_autologin "\${NEWUSER}"; fi
 LOGIN_EOF
 }
-login_settings || login_settings || { warn "Could not finish the login settings"; AUTOLOGIN=no; }
+login_settings || login_settings || warn "Could not finish the login settings"
+# The closing screen describes what the new system will really do.
+AUTOLOGIN=no
+if autologin_is_set "$NEWUSER" /mnt/etc/runit/sv/agetty-tty1/conf; then AUTOLOGIN=yes; fi
 
 # Fix fstab for timeshift compatibility if using btrfs
 if [[ "$FS_TYPE" == "btrfs" ]]; then

@@ -463,9 +463,10 @@ vim_plugin_install() {
     whiptail --infobox "Installing neovim plugins..." 7 60
 
     mkdir -p "/home/${user_name}/.config/nvim/autoload"
-    curl -Lsf --connect-timeout 10 --max-time 90 "https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim" > "/home/${user_name}/.config/nvim/autoload/plug.vim"
+    curl -Lsf --connect-timeout 10 --max-time 90 "https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim" > "/home/${user_name}/.config/nvim/autoload/plug.vim" ||
+        { rm -f "/home/${user_name}/.config/nvim/autoload/plug.vim"; return 1; }
     chown -R "${user_name}:wheel" "/home/${user_name}/.config/nvim"
-    sudo -u "${user_name}" nvim --headless +"PlugInstall --sync" +qa < /dev/null
+    timeout 300 sudo -u "${user_name}" nvim --headless +"PlugInstall --sync" +qa < /dev/null
 }
 
 #==============================================================================
@@ -642,7 +643,7 @@ disable_terminal_beep() {
 # Configure DBUS for runit
 configure_dbus() {
     mkdir -p /var/lib/dbus/
-    dbus-uuidgen > /var/lib/dbus/machine-id
+    [ -s /var/lib/dbus/machine-id ] || dbus-uuidgen > /var/lib/dbus/machine-id
     # Guarded so login shells inside a running session reuse its bus
     # instead of each starting (and leaking) a new dbus-daemon.
     cat > /etc/profile.d/dbus.sh <<'DBUSEOF'
@@ -671,6 +672,7 @@ configure_sudo() {
 # finish_setup: everything that is not a program: the user's files, services,
 # clock, touchpad, sudo. Safe to run more than once.
 finish_setup() {
+    local problems=0
     # Install configuration files. When the target /etc/skel carries the Aegix
     # dotfiles (seeded from the ISO by install.sh), useradd -m has already
     # populated the home and gohan is not consulted: the ISO is the single
@@ -682,7 +684,8 @@ finish_setup() {
     fi
 
     # Install NeoVim plugins if needed
-    [ ! -f "/home/${user_name}/.config/nvim/autoload/plug.vim" ] &&
+    # (never in a settings-only run: that may well be offline)
+    [ "${BARBS_SETUP_ONLY:-0}" != 1 ] && [ ! -s "/home/${user_name}/.config/nvim/autoload/plug.vim" ] &&
         { vim_plugin_install || log_message "WARNING: the neovim plugins were not installed" | tee -a "${ERROR_LOG}"; }
 
     # Additional system configuration
@@ -704,6 +707,9 @@ finish_setup() {
     if [ -d /etc/runit/sv/bluetoothd ]; then
         ln -sf /etc/runit/sv/bluetoothd /etc/runit/runsvdir/default/
         log_message "Enabled bluetoothd runit service" | tee -a "${INSTALL_LOG}"
+    else
+        log_message "NOT FINISHED: Bluetooth is not installed" | tee -a "${ERROR_LOG}"
+        problems=1
     fi
 
     # Configure touchpad
@@ -718,18 +724,29 @@ finish_setup() {
     # Move it out of /etc/sudoers into a dedicated drop-in so it survives
     # sudo package upgrades and is obvious to anyone auditing the system.
     log_message "Installing permanent NOPASSWD sudo for wheel..."
-    rm -f /etc/sudoers.d/barbs-temp
-    sed -i '/%wheel ALL=(ALL) NOPASSWD: ALL/d' /etc/sudoers
-    printf '%%wheel ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/01-aegix-wheel
-    chmod 440 /etc/sudoers.d/01-aegix-wheel
-    visudo -cf /etc/sudoers.d/01-aegix-wheel >> "${LOG_FILE}" 2>&1 ||
-        { log_message "ERROR: sudoers drop-in invalid, removing" | tee -a "${ERROR_LOG}"
-          rm -f /etc/sudoers.d/01-aegix-wheel; }
+    # Checked before it replaces the temporary rule, so there is always one.
+    # (sudo ignores files in that folder with a dot in the name.)
+    rm -f /etc/sudoers.d/01-aegix-wheel.new
+    printf '%%wheel ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/01-aegix-wheel.new
+    chmod 440 /etc/sudoers.d/01-aegix-wheel.new
+    if visudo -cf /etc/sudoers.d/01-aegix-wheel.new >> "${LOG_FILE}" 2>&1; then
+        mv -f /etc/sudoers.d/01-aegix-wheel.new /etc/sudoers.d/01-aegix-wheel
+        rm -f /etc/sudoers.d/barbs-temp
+        sed -i '/%wheel ALL=(ALL) NOPASSWD: ALL/d' /etc/sudoers
+    else
+        log_message "NOT FINISHED: the sudo settings were not accepted" | tee -a "${ERROR_LOG}"
+        rm -f /etc/sudoers.d/01-aegix-wheel.new
+        problems=1
+    fi
 
-    SETUP_STATE=ok
+    if [ "$problems" = 0 ]; then SETUP_STATE=ok; fi
 }
 
 main() {
+    # Take the password out of the environment before anything is started.
+    local given_pass="${BARBS_PASS:-}"
+    unset BARBS_PASS
+
     # Initialize log files. A resumed run adds to the full logs; the error log
     # always describes the last run.
     if [ -z "${BARBS_USER:-}" ]; then
@@ -741,13 +758,6 @@ main() {
     log_message "BARBS v20260304.1 - Enhanced Logging Version" | tee -a "${INSTALL_LOG}"
     log_message "Log files: ${LOG_FILE}, ${ERROR_LOG}, ${INSTALL_LOG}" | tee -a "${INSTALL_LOG}"
 
-    # Download program list if needed
-    if [ ! -f "/root/aegix-programs.csv" ]; then
-        log_message "Downloading program list..."
-        curl -Lf --connect-timeout 10 --max-time 90 https://aegixlinux.org/aegix-programs.csv -o /root/aegix-programs.csv
-    fi
-    user_programs_to_install="/root/aegix-programs.csv"
-
     # install.sh asks for just the settings when the person finishes without
     # some of the programs.
     if [ -n "${BARBS_USER:-}" ] && [ "${BARBS_SETUP_ONLY:-0}" = 1 ]; then
@@ -758,12 +768,18 @@ main() {
         return 0
     fi
 
+    # Download program list if needed
+    if [ ! -f "/root/aegix-programs.csv" ]; then
+        log_message "Downloading program list..."
+        curl -Lf --connect-timeout 10 --max-time 90 https://aegixlinux.org/aegix-programs.csv -o /root/aegix-programs.csv
+    fi
+    user_programs_to_install="/root/aegix-programs.csv"
+
     # If called from install.sh, use pre-set user credentials
-    if [ -n "${BARBS_USER:-}" ] && [ -n "${BARBS_PASS:-}" ]; then
+    if [ -n "${BARBS_USER:-}" ] && [ -n "$given_pass" ]; then
         log_message "Running from install.sh, using pre-configured user: ${BARBS_USER}"
         user_name="${BARBS_USER}"
-        pass1="${BARBS_PASS}"
-        unset BARBS_PASS   # the programs built below need not see it
+        pass1="$given_pass"
         status_on_exit "${user_name}" /root/barbs-status
         stop_on_ctrl_c
     else

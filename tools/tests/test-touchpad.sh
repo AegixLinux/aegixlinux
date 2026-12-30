@@ -7,17 +7,18 @@ ISO="$HERE/../../iso-profile"; SKEL="$ISO/live-overlay/etc/skel"
 . "$HERE/lib/fake-tui.sh"
 S="$SKEL/.local/bin/touchpad"
 # Devices: 10 a mouse, 11 a libinput touchpad, 12 a keyboard. State in $T/state.
-fake xinput 'case "$1" in
+fake xinput 'case "$1" in *able) echo "$1 $2" >> "$T/allcalls" ;; esac
+case "$1" in
   list) printf "10\n11\n12\n" ;;
   list-props)
     echo "	Device Enabled (144):	$([ "$2" = 11 ] && cat "$T/state" || echo 1)"
     [ "$2" = 11 ] && [ ! -e "$T/nopad" ] && echo "	libinput Tapping Enabled (305):	1"; true ;;
-  enable|disable) [ -e "$T/stuck" ] && exit 1 ;;& 
+  enable|disable) [ -e "$T/stuck" ] && exit 1 ;;&
   enable) echo "enable $2" >> "$T/calls"; echo 1 > "$T/state" ;;
   disable) echo "disable $2" >> "$T/calls"; echo 0 > "$T/state" ;;
 esac'
 fake notify-send 'echo "$*" >> "$T/notes"'
-t() { cat "$T/calls" >> "$T/allcalls" 2>/dev/null; : > "$T/calls"; : > "$T/notes"; PATH="$FAKE_BIN:$PATH" timeout 10 sh "$S" "$@" > "$T/out" 2>&1; rc=$?; }
+t() { : > "$T/calls"; : > "$T/notes"; PATH="$FAKE_BIN:$PATH" timeout 10 sh "$S" "$@" > "$T/out" 2>&1; rc=$?; }
 echo 1 > "$T/state"
 t;     ok "the key turns a working touchpad off"  '[ "$(cat "$T/calls")" = "disable 11" ] && grep -qi "touchpad off" "$T/notes"'
 t;     ok "and on again the next time"            '[ "$(cat "$T/calls")" = "enable 11" ] && grep -qi "touchpad on" "$T/notes"'

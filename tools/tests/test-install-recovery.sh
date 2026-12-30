@@ -39,13 +39,15 @@ p() {
 net 0
 
 echo "failure menu, steps 1 to 3"
-printf '#!/bin/bash\necho "restarted retry=$AEGIX_RETRY disk=$selected_device user=$NEWUSER pass=$USERPASS root=$ROOTPASS luks=$LUKS_PASS host=$GQ_HOST tz=$HOST_TZ keys=$KEYMAP/$XKB_LAYOUT mode=$PASSWORD_MODE auto=$AUTOLOGIN" > "$T/restarted"\n' > "$T/self"
+printf '#!/bin/bash\necho "restarted retry=$AEGIX_RETRY disk=$selected_device user=$NEWUSER pass=$USERPASS root=$ROOTPASS luks=$LUKS_PASS host=$GQ_HOST tz=$HOST_TZ keys=$KEYMAP/$XKB_LAYOUT mode=$PASSWORD_MODE auto=$AUTOLOGIN" > "$T/restarted"; echo "$DISK_ID|$ERASED_IDS|$DISK_LABEL|$DISK_SHORT" > "$T/restarted.disk"\n' > "$T/self"
 answers='selected_device=/dev/sdz NEWUSER=sam USERPASS="a b\$c" ROOTPASS=r LUKS_PASS=l GQ_HOST=box HOST_TZ=Asia/Bangkok KEYMAP=de-latin1 XKB_LAYOUT=de XKB_VARIANT= XKB_OPTIONS= PASSWORD_MODE=separate AUTOLOGIN=no ROOT_MAPPER_NAME=cryptroot;'
 broken='quiet_start; stage 2 "Installing the base system"; echo "error: disk full"; false'
 tui_script '0|retry'
 p "INSTALL_SELF='$T/self'; $answers $broken"
 ok "the menu offers all three ways on" 'tui_saw "Try again" && tui_saw "View log" && tui_saw "Command line"'
 ok "Try again restarts with every answer kept" 'grep -qxF "restarted retry=1 disk=/dev/sdz user=sam pass=a b\$c root=r luks=l host=box tz=Asia/Bangkok keys=de-latin1/de mode=separate auto=no" "$T/restarted"'
+tui_script '0|retry'; p "INSTALL_SELF='$T/self'; $answers DISK_ID=id1 ERASED_IDS=id0 DISK_LABEL=lab DISK_SHORT=sho; $broken"
+ok "the disk's identity and history go along" 'grep -qxF "id1|id0|lab|sho" "$T/restarted.disk"'
 ok "after letting go of the disk" 'grep -q "umount -R /mnt" "$T/calls" && grep -q "cryptsetup close cryptroot" "$T/calls"'
 ok "no password reaches the log" '! grep -qF "a b\$c" "$T/log"'
 rm -f "$T/restarted"; tui_script '0|log' '0|shell'
@@ -68,11 +70,11 @@ disk_a() { echo AAA > "$T/serial"; echo 60000000000 > "$T/size"; echo SanDisk > 
 disk_b() { echo BBB > "$T/serial"; echo 4000000000000 > "$T/size"; echo "Family Photos" > "$T/model"; echo 8 > "$T/sys/sdz/diskseq"; }
 echo AAA > "$T/serial"; echo 60000000000 > "$T/size"; echo SanDisk > "$T/model"
 tui_script '0|' '0|'
-ERASED_ID="$ID_A" DISK_ID="$ID_A" AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC PASSWORD_MODE=separate \
+ERASED_IDS="${ID_A% SEQ=*}" DISK_ID="$ID_A" AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC PASSWORD_MODE=separate \
   p 'guided_questions; echo "go $HOSTNAME $NEWUSER $PASSWORD_MODE"'
 ok "a retry opens on the summary, not the first question" 'head -n 1 "$FAKE_TUI_LOG" | grep -q "Ready to install" && grep -qxF "go box sam separate" "$T/screen"'
 ok "and still asks before erasing" 'tui_saw "Last check"'
-ok "the summary does not claim nothing was erased" '! tui_saw "Nothing is erased yet" && tui_saw "already erased this disk"'
+ok "the summary does not claim nothing was erased" '! tui_saw "Nothing is erased yet" && tui_saw "may have erased this disk"'
 echo BBB > "$T/serial"; echo 4000000000000 > "$T/size"; echo "Family Photos" > "$T/model"; tui_script '1|' '0|'
 DISK_ID="$ID_A" AEGIX_RETRY=1 selected_device=/dev/sdz DISK_SHORT="60 GB" DISK_LABEL="sdz disk" NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC \
   p 'guided_questions; echo went-on'
@@ -88,10 +90,10 @@ ok "nor does one that cannot be read" '[ $rc != 0 ] && ! grep -q went-on "$T/scr
 echo 8 > "$T/sys/sdz/diskseq"; p 'DISK_ID="$ID_A" selected_device=/dev/sdz; check_same_disk; echo went-on'; disk_a
 ok "nor an identical disk plugged in later" '[ $rc != 0 ] && ! grep -q went-on "$T/screen"'
 disk_b; tui_script '0|/dev/sdz' '0|' '0|'
-ERASED_ID="$ID_A" DISK_ID="$ID_A" AEGIX_RETRY=1 selected_device=/dev/sdz NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC \
+ERASED_IDS="${ID_A% SEQ=*}" DISK_ID="$ID_A" AEGIX_RETRY=1 selected_device=/dev/sdz NEWUSER=sam USERPASS=a ROOTPASS=b LUKS_PASS=c GQ_HOST=box HOST_TZ=UTC \
   p 'guided_questions; echo "go $NEWUSER $LUKS_PASS $DISK_ID"'
 ok "after choosing the disk again, the other answers really are kept" 'grep -q "^go sam c .*BBB" "$T/screen" && ! tui_saw "Your name"'
-ok "a disk that was never touched is not called erased" 'tui_saw "Nothing is erased yet" && ! tui_saw "already erased this disk"'
+ok "a disk that was never touched is not called erased" 'tui_saw "Nothing is erased yet" && ! tui_saw "may have erased this disk"'
 
 echo "a disk swapped while the list is open"
 disk_a; cp "$FAKE_BIN/whiptail" "$T/wt.keep"
@@ -110,14 +112,16 @@ for c in mkfs.fat mkfs.btrfs mount btrfs; do fake $c "echo \"$c \$*\" >> \"\$T/c
 fake parted 'echo "parted $*" >> "$T/calls"; [ -e "$T/swap-now" ] && echo BBB > "$T/serial"; true'
 disk() { p "FS_TYPE=btrfs ESP_SIZE_MIB=512 BOOT_MODE=uefi USE_LUKS=y LUKS_PASS=zz-secret ROOT_MAPPER_NAME=testroot AEGIX_BASE_URL=http://x selected_device=/dev/sdz DISK_ID=\"\$ID_A\" INSTALL_SELF='$T/self'; need() { :; }
 $step
-quiet_stop; echo \"done erased=\$ERASED_ID\""; }
+quiet_stop; echo \"done erased=\$ERASED_IDS\""; }
 disk_a; tui_script ''; disk
 ok "the chosen disk is partitioned, encrypted and formatted" 'grep -q "parted .*/dev/sdz mklabel gpt" "$T/calls" && grep -q "cryptsetup luksFormat.*/dev/sdz2" "$T/calls" && grep -q "mkfs.btrfs .*/dev/mapper/testroot" "$T/calls" && grep -q "^done erased=.*AAA" "$T/screen"'
 ok "the disk password is in no command and no log" '! grep -q zz-secret "$T/calls" "$T/log" "$T/screen"'
 disk_b; tui_script ''; disk
 ok "another disk under that name is never touched" '! grep -qE "parted|mkfs|luksFormat" "$T/calls" && tui_saw "The install stopped"'
 disk_a; touch "$T/swap-now"; tui_script ''; disk; rm "$T/swap-now"
-ok "swapped during partitioning: nothing is formatted" 'grep -q parted "$T/calls" && ! grep -qE "mkfs|luksFormat" "$T/calls"'
+ok "swapped during partitioning: not one more command reaches the new disk" '[ "$(grep -c parted "$T/calls")" = 1 ] && ! grep -qE "mkfs|luksFormat" "$T/calls"'
+cp "$FAKE_BIN/mkfs.fat" "$T/mf.keep"; echo 'echo BBB > "$T/serial"' >> "$FAKE_BIN/mkfs.fat"; disk_a; tui_script ''; disk; cp "$T/mf.keep" "$FAKE_BIN/mkfs.fat"
+ok "swapped just before encryption: the new disk is not encrypted" 'grep -q mkfs.fat "$T/calls" && ! grep -q luksFormat "$T/calls"'
 disk_a; mv "$T/iso/barbs.sh" "$T/b.keep"; tui_script ''; disk
 ok "no desktop setup files: stops before erasing" '! grep -qE "parted|mkfs" "$T/calls"'
 head -c 9000 "$T/b.keep" > "$T/iso/barbs.sh"; tui_script ''; disk
@@ -129,6 +133,32 @@ env | grep -cE "^(USERPASS|ROOTPASS|LUKS_PASS|BARBS_PASS)=" >> "$T/leaks"
 ' > "$T/spy/readlink"; chmod +x "$T/spy/readlink"
 rm -f "$T/leaks"; env PATH="$T/spy:$PATH" AEGIX_RETRY=1 USERPASS=a ROOTPASS=b LUKS_PASS=c BARBS_PASS=d bash -c "$top"
 ok "on a retry not even the first program sees a password" '[ "$(cat "$T/leaks")" = 0 ]'
+
+echo "the typed questions"
+typed="$(awk '/^  # Identities first/{f=1} /^  prompt_hostname/{f=0} f' "$INSTALL")"
+cp "$FAKE_BIN/lsblk" "$T/lsblk.keep"
+sed -i '2i case "$*" in "-dpno NAME") echo /dev/sdz; exit ;; "-dpno NAME,SIZE,MODEL") echo "/dev/sdz $(cat "$T/size") $(cat "$T/model")"; [ ! -e "$T/swap-list" ] || { echo BBB > "$T/serial"; echo 8 > "$T/sys/sdz/diskseq"; }; exit ;; esac' "$FAKE_BIN/lsblk"
+ty() { p "choose_disk() { printf -v \"\$1\" %s /dev/sdz; }
+$typed
+echo \"typed \$DISK_ID\""; }
+disk_a; ty; ok "they record which disk was listed" 'grep -qxF "typed $ID_A" "$T/screen"'
+disk_a; touch "$T/swap-list"; ty; rm "$T/swap-list"
+ok "and stop when it was swapped while the list was on screen" '[ $rc != 0 ] && ! grep -q "^typed" "$T/screen"'
+cp "$T/lsblk.keep" "$FAKE_BIN/lsblk"; disk_a
+
+echo "changing the disk from the summary"
+old='selected_device=/dev/sdy DISK_ID=old DISK_LABEL=oldlabel DISK_SHORT=old60'
+sed -i '2i case "$*" in *"Where to install"*) n=$(cat "$T/sys/sdz/diskseq"); echo $((n + 1)) > "$T/sys/sdz/diskseq" ;; esac' "$FAKE_BIN/whiptail"
+tui_script '0|/dev/sdz' '1|'; p "$old; pick_disk || true; echo \"now \$selected_device \$DISK_ID \$DISK_LABEL \$DISK_SHORT\""
+cp "$T/wt.keep" "$FAKE_BIN/whiptail"; disk_a
+ok "Back after the disks changed keeps the old choice whole" 'grep -qxF "now /dev/sdy old oldlabel old60" "$T/screen"'
+tui_script '0|' '0|/dev/sdz' '0|' '0|'; p "$old; NEWUSER=sam GQ_HOST=box HOST_TZ=UTC; review; echo \"go \$selected_device\""
+ok "Install with a disk that is gone asks for another first" 'tui_saw "The disks changed" && grep -qxF "go /dev/sdz" "$T/screen" && [ "$(grep -c "Last check" "$FAKE_TUI_LOG")" = 1 ]'
+rm "$T/sys/sdz/diskseq"; p 'echo "id $(disk_id /dev/sdz)"'; ok "no counter: a serial number will do" 'grep -q "^id .*AAA" "$T/screen"'
+printf '#!/bin/bash\necho %s\n' "'SIZE=\"6\" MODEL=\"X\" SERIAL=\"\" WWN=\"\"'" > "$FAKE_BIN/lsblk"; p 'echo "id<$(disk_id /dev/sdz)>"'; cp "$T/lsblk.keep" "$FAKE_BIN/lsblk"
+ok "no counter, serial or WWN: not identified" 'grep -qxF "id<>" "$T/screen"'; disk_a
+echo 9 > "$T/sys/sdz/diskseq"; tui_script '0|' '0|'; ERASED_IDS="${ID_A% SEQ=*}" DISK_ID="${ID_A%7}9" p 'selected_device=/dev/sdz NEWUSER=sam GQ_HOST=box HOST_TZ=UTC; review'; disk_a
+ok "a replugged disk is still known to have been erased" 'tui_saw "may have erased this disk"'
 
 echo "lost internet, base system"
 fake basestrap 'echo "basestrap $*" >> "$T/calls"; n=$(cat "$T/bs"); echo $((n-1)) > "$T/bs"; [ "$n" -le 0 ]'
@@ -269,15 +299,30 @@ ok "the touchpad settings can be written twice" 'grep -qx twice "$T/screen" && [
 echo "wired into install.sh"
 ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }
 ok "base, desktop, login, finish run in order" '[ "$(ln "^install_base ")" -lt "$(ln "^artix-chroot /mnt")" ] && [ "$(ln "^artix-chroot /mnt")" -lt "$(ln "^desktop_stage /mnt")" ] && [ "$(ln "^desktop_stage /mnt")" -lt "$(ln "^enable_keyring_login\$")" ] && [ "$(ln "^enable_keyring_login\$")" -lt "$(ln "^finish_screen \"\$DESKTOP_STATE\"")" ]'
+after="$(awk '/^# Set for good now/{f=1} /^# The desktop, in a stage/{f=0} f' "$INSTALL")"
+p "export USERPASS=aa ROOTPASS=bb LUKS_PASS=cc
+$after
+artix-chroot() { env > '$T/chrootenv'; printf 'desktop=ok\nfailed=0\nsetup=ok\n' > '$T/mnt/root/barbs-status'; }
+desktop_stage '$T/mnt'; env > '$T/afterenv'"
+ok "the desktop run gets the one password it needs, and only for that run" 'grep -qx BARBS_PASS=aa "$T/chrootenv" && ! grep -qE "^(USERPASS|ROOTPASS|LUKS_PASS)=" "$T/chrootenv" && [ -s "$T/afterenv" ] && ! grep -qE "^(USERPASS|ROOTPASS|LUKS_PASS|BARBS_PASS)=" "$T/afterenv"'
+ok "no password is ever handed to a log function" '! grep -nE "^[^#]*(note|log|warn|err|error_exit|log_message) .*(USERPASS|ROOTPASS|LUKS_PASS|BARBS_PASS|given_pass|pass1)" "$INSTALL" "$BARBS"'
 login="$(awk '/^# The login settings\./{f=1} /^# Fix fstab/{f=0} f' "$INSTALL")"
-l() { p "enable_keyring_login() { :; }; enable_autologin() { :; }; AUTOLOGIN=yes DESKTOP_STATE=$1 NEWUSER=sam BARBS_PASS=x; export AUTOLOGIN; artix-chroot() { cat > /dev/null; echo login-run >> '$T/calls'; return $2; }
+conf="$T/m/etc/runit/sv/agetty-tty1/conf"; mkdir -p "${conf%/*}"
+al="$(blk 'autologin helpers' "$INSTALL")"; login="${login//\/mnt/$T/m}"
+# l STATE RC CONF_AFTER: the chroot returns RC and leaves CONF_AFTER behind
+l() { rm -f "$conf"; p "$al
+enable_keyring_login() { :; }; AUTOLOGIN=yes DESKTOP_STATE=$1 NEWUSER=sam; export AUTOLOGIN
+artix-chroot() { cat > /dev/null; echo \"login-run \$AUTOLOGIN\" >> '$T/calls'; echo '$3' > '$conf'; return $2; }
 $login
 echo \"auto=\$AUTOLOGIN\""; }
-l ok 0; ok "login settings: done once, promise kept" 'grep -qx auto=yes "$T/screen" && [ "$(grep -c login-run "$T/calls")" = 1 ]'
-l ok 1; ok "failed twice: the closing screen will not promise the desktop" 'grep -qx auto=no "$T/screen" && [ "$(grep -c login-run "$T/calls")" = 2 ] && [ $rc = 0 ]'
-l incomplete 0; ok "no desktop, no automatic login" 'grep -qx auto=no "$T/screen"'
+l ok 0 'GETTY_ARGS="--noclear --autologin sam"'; ok "login settings: done once, promise kept" 'grep -qx auto=yes "$T/screen" && [ "$(grep -c login-run "$T/calls")" = 1 ]'
+l ok 1 'GETTY_ARGS="--noclear"'; ok "failed twice: the closing screen will not promise the desktop" 'grep -qx auto=no "$T/screen" && [ "$(grep -c login-run "$T/calls")" = 2 ] && [ $rc = 0 ]'
+l ok 0 'GETTY_ARGS="--noclear"'; ok "reported fine but not in the file: no promise either" 'grep -qx auto=no "$T/screen"'
+l ok 1 'GETTY_ARGS="--autologin sam"'; ok "failed later on, but the file is set: says what will happen" 'grep -qx auto=yes "$T/screen"'
+l ok 0 'GETTY_ARGS="--autologin samuel"'; ok "somebody else's login does not count" 'grep -qx auto=no "$T/screen"'
+l incomplete 0 'GETTY_ARGS="--noclear"'; ok "no desktop, no automatic login" 'grep -qx auto=no "$T/screen" && grep -qx "login-run no" "$T/calls"'
 fake poweroff 'true'; tui_script ''; p 'DESKTOP_SETUP=incomplete; finish_screen ok 3 sam'
-ok "the closing screen names unfinished settings" 'tui_saw "Not finished: Bluetooth"'
-p 'DESKTOP_SETUP=ok; : > "$FAKE_TUI_LOG"; finish_screen ok 0 sam'; ok "and otherwise does not" '! tui_saw "Not finished"'
+ok "the closing screen names unfinished settings" 'tui_saw "Some settings are not finished"'
+p 'DESKTOP_SETUP=ok; : > "$FAKE_TUI_LOG"; finish_screen ok 0 sam'; ok "and otherwise does not" '! tui_saw "Some settings are not"'
 ok "files parse" 'bash -n "$INSTALL" && bash -n "$BARBS"'
 finish
