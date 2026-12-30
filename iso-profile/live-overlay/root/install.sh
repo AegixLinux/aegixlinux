@@ -1200,7 +1200,7 @@ fi
 
 # Now check for everything we need
 need parted; need lsblk; need sed; need awk; need cryptsetup; need mkfs.fat
-need basestrap; need fstabgen; need artix-chroot; need mkinitcpio
+need basestrap; need fstabgen; need artix-chroot; need mkinitcpio; need cmp
 
 ### -------------------------------
 ### detect boot mode
@@ -1278,7 +1278,8 @@ log "Gathering BARBS, program list, and backgrounds in ${WORK_DIR}..."
 # set exactly); fall back to the website only when the ISO copy is absent.
 for f in barbs.sh aegix-programs.csv; do
   if [[ -f "/root/$f" ]]; then
-    cp "/root/$f" . && log "Using $f from ISO"
+    cp "/root/$f" . || error_exit "Could not read $f from the USB stick. Nothing was erased."
+    log "Using $f from ISO"
   else
     curl -fL --connect-timeout 10 --max-time 90 -o "$f" "${AEGIX_BASE_URL}/$f" || rm -f "$f"
   fi

@@ -134,6 +134,16 @@ env | grep -cE "^(USERPASS|ROOTPASS|LUKS_PASS|BARBS_PASS)=" >> "$T/leaks"
 rm -f "$T/leaks"; env PATH="$T/spy:$PATH" AEGIX_RETRY=1 USERPASS=a ROOTPASS=b LUKS_PASS=c BARBS_PASS=d bash -c "$top"
 ok "on a retry not even the first program sees a password" '[ "$(cat "$T/leaks")" = 0 ]'
 
+fake cp 'exit 1'; disk_a; tui_script ''; disk; rm "$FAKE_BIN/cp"
+ok "a USB stick that cannot be read: stops before erasing" '! grep -qE "parted|mkfs" "$T/calls" && tui_saw "The install stopped"'
+copy="$(awk '/^log "Copying BARBS/{f=1} /aegix-bg.jpg/{f=0} f' "$INSTALL" | sed "s|/mnt/|$T/m/|g")"; mkdir -p "$T/m/root"
+cpy() { p "WORK_DIR='$T/iso'
+$copy
+echo copied"; }
+cpy; ok "the setup files reach the new system whole" 'grep -qx copied "$T/screen" && cmp -s "$T/iso/barbs.sh" "$T/m/root/barbs.sh"'
+fake cp 'head -c 50 "$1" > "$2/${1##*/}"'; cpy; rm "$FAKE_BIN/cp"
+ok "a cut-off copy stops the install" '[ $rc != 0 ] && ! grep -qx copied "$T/screen"'
+
 echo "the typed questions"
 typed="$(awk '/^  # Identities first/{f=1} /^  prompt_hostname/{f=0} f' "$INSTALL")"
 cp "$FAKE_BIN/lsblk" "$T/lsblk.keep"
