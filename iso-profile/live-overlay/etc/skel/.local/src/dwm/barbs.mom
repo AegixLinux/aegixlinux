@@ -140,9 +140,9 @@ If you're unfamiliar, it will be fun to wrap your head around how this stack lay
 .HEADING 2 "Basic programs"
 .LI
 .ITEM
-\f(CWSuper+r\fP \(en lf (file browser/manager)
+\f(CWSuper+r\fP \(en remember (type a note, or \(lqremind me to call home tomorrow at 3pm\(rq)
 .ITEM
-\f(CWSuper+R\fP \(en htop (task manager, system monitor that R*dditors use to look cool)
+\f(CWSuper+R\fP \(en lf (file browser/manager)
 .\".ITEM
 .\"\f(CWSuper+e\fP \(en neomutt (email) \(en Must be first configured by running \f(CWmw add\fP.
 .ITEM

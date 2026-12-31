@@ -100,6 +100,7 @@ livefs	gparted
 livefs-init	artix-live-runit
 aur	gtk-theme-arc-gruvbox-git	"gives the dark GTK theme used in BARBS"
 aur	lf-git	"is the default file manager running in the shell"
+aur	remember	"keeps notes and reminders on one key (Super+R)"
 barbs	exfatprogs	"allows management of exFAT drives"
 barbs	python-qdarkstyle	"provides a dark Qt theme"
 barbs	ncmpcpp	"a ncurses interface for music with multiple formats and a powerful tag editor"

@@ -88,6 +88,7 @@
 ,cronie-runit,"is the runit service for cronie"
 A,gtk-theme-arc-gruvbox-git,"gives the dark GTK theme used in BARBS"
 A,lf-git,"is the default file manager running in the shell"
+A,remember,"keeps notes and reminders on one key (Super+R)"
 ,exfatprogs,"allows management of exFAT drives"
 ,python-qdarkstyle,"provides a dark Qt theme"
 ,ncmpcpp,"a ncurses interface for music with multiple formats and a powerful tag editor"

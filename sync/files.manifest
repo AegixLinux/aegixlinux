@@ -246,8 +246,16 @@ never	.local/bin/timbeach-autodeploy
 never	.local/bin/php84
 ship	.local/bin/wav2mp3
 never	.local/bin/remember.pre-futureme
+# remember and futureme ship as the AUR package `remember`, never as live copies
 never	.local/bin/remember
+never	.local/bin/remember.pre-inbox
+never	.local/bin/remember-prompt
+never	.local/bin/remember-list
+never	.local/bin/remember-popup
+never	.local/bin/remember-due
 never	.local/bin/futureme
+never	.local/bin/futureme.pre-dbusfix
+never	.local/bin/futureme.pre-inbox
 ship	.local/bin/fm-status
 never	.local/bin/piper
 never	.local/bin/.vidgrid.bk.20260728
