@@ -206,6 +206,11 @@ stop_offline() {
 # git never asks for a name or password here, and gives up on a download that
 # has stalled for a minute, so a dropped connection is noticed.
 GIT_LIMITS=(GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60)
+# Under install.sh the AUR packages skip their own test suites: those ran when
+# the package was made, and for a big program they double the compile time.
+AUR_FLAGS=()
+[ -z "${BARBS_USER:-}" ] || AUR_FLAGS=(--mflags=--nocheck)
+
 # AUR packages download their sources with curl, which waits for ever by
 # default when the connection dies halfway. install.sh can only pause once
 # something has failed. This writes a makepkg configuration, for this install
@@ -347,7 +352,7 @@ aur_repo_install() {
         return 0
     fi
 
-    if sudo -u "${user_name}" env "${GIT_LIMITS[@]}" ${AUR_HELPER} -S --noconfirm "$1" >> "${LOG_FILE}" 2>&1; then
+    if sudo -u "${user_name}" env "${GIT_LIMITS[@]}" ${AUR_HELPER} -S --noconfirm "${AUR_FLAGS[@]}" "$1" >> "${LOG_FILE}" 2>&1; then
         log_message "SUCCESS: $1" | tee -a "${INSTALL_LOG}"
         return 0
     else

@@ -89,6 +89,7 @@
 A,gtk-theme-arc-gruvbox-git,"gives the dark GTK theme used in BARBS"
 A,lf-git,"is the default file manager running in the shell"
 A,remember,"keeps notes and reminders on one key (Super+R)"
+A,ear,"reads text, PDFs and web pages aloud (Super+Shift+L)"
 ,exfatprogs,"allows management of exFAT drives"
 ,python-qdarkstyle,"provides a dark Qt theme"
 ,ncmpcpp,"a ncurses interface for music with multiple formats and a powerful tag editor"

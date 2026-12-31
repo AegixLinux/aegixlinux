@@ -104,6 +104,13 @@ cs="$(awk '/^configure_sudo\(\)/,/^}/' "$BARBS" | sed "s|/etc/|$T/e/|g")"; bash 
 configure_sudo"
 ok "the sudo editor setting has the permissions sudo wants" '[ "$(stat -c %a "$T/e/sudoers.d/02-barbs-visudo-editor")" = 440 ]'
 
+af="$(awk '/^AUR_FLAGS=/,/^\[ -z/' "$BARBS"; awk '/^aur_repo_install\(\)/,/^}/' "$BARBS")"
+aur() { bash -c "BARBS_USER=$1; LOG_FILE=$T/r/al INSTALL_LOG=$T/r/i ERROR_LOG=$T/r/e AUR_HELPER=yay user_name=sam GIT_LIMITS=(A=1); log_message() { :; }; whiptail() { :; }; tip_line() { :; }; sudo() { echo \"\$*\" > $T/aur; }
+$af
+aur_repo_install ear x" > /dev/null 2>&1; cat "$T/aur"; }
+ok "under the installer AUR packages skip their own tests" '[ "$(aur sam)" = "-u sam env A=1 yay -S --noconfirm --mflags=--nocheck ear" ]'
+ok "BARBS on its own does not" '[ "$(aur "")" = "-u sam env A=1 yay -S --noconfirm ear" ]'
+
 echo "a late failure still reports"
 full
 PATH="$T/cmds:/usr/bin:/bin" BARBS_HOME_BASE="$T/home" /bin/bash -c "

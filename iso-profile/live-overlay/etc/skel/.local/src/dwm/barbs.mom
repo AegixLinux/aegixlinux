@@ -139,6 +139,10 @@ If you're unfamiliar, it will be fun to wrap your head around how this stack lay
 \f(CWSuper+r\fP \(en remember (type a note, or \(lqremind me to call home tomorrow at 3pm\(rq)
 .ITEM
 \f(CWSuper+R\fP \(en lf (file browser/manager)
+.ITEM
+\f(CWSuper+L\fP \(en listen: ear reads the highlighted text aloud (the first time, it offers to download its voices)
+.ITEM
+\f(CWSuper+c\fP \(en pause or continue the reading
 .\".ITEM
 .\"\f(CWSuper+e\fP \(en neomutt (email) \(en Must be first configured by running \f(CWmw add\fP.
 .ITEM
