@@ -269,6 +269,46 @@ carry_wifi_profile() {
 }
 ### <<< network helpers
 
+### >>> clock helpers (tested by tools/tests/test-install-clock.sh)
+# set_clock: many computers have a wrong hardware clock, and nothing on the live
+# USB corrects it. Ask a web server for the time and set it when it is more than
+# half a minute off; step 3 then stores it in the hardware clock. The plain http
+# address is for a clock so wrong that certificates are refused. Never fatal.
+set_clock() {
+  local url there now off
+  for url in https://www.google.com https://archlinux.org http://ping.archlinux.org/nm-check.txt; do
+    there="$(curl -sI -m 8 "$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: *//p' | head -n 1)" || true
+    [[ -n "$there" ]] && there="$(date -d "$there" +%s 2>/dev/null)" || continue
+    # A time before this installer was written is no time at all.
+    [[ "$there" =~ ^[0-9]+$ ]] && (( there > 1798700000 )) || continue
+    now="$(date +%s)"; off=$((there - now))
+    if (( off > 30 || off < -30 )); then
+      date -s "@$there" >/dev/null 2>&1 || return 0
+      note "the clock was off by $off seconds; set to $(date -u '+%F %T') UTC"
+    fi
+    return 0
+  done
+  return 0
+}
+
+# clock_when_online FILE: a NetworkManager hook for the new system.
+clock_when_online() {
+  mkdir -p "$(dirname "$1")"
+  cat > "$1" << 'HOOK'
+#!/bin/sh
+# Set the clock as soon as there is a network. openntpd corrects a wrong clock
+# only in its first seconds; on Wi-Fi it starts before the network does, misses
+# that moment, and would then need months. So start it again, once online, for
+# as long as the clock is not right.
+[ "$2" = up ] && [ "$1" != lo ] || exit 0
+command -v ntpctl >/dev/null 2>&1 || exit 0
+ntpctl -s status 2>/dev/null | grep -q 'clock synced' && exit 0
+exec sv restart openntpd >/dev/null 2>&1
+HOOK
+  chmod 755 "$1"
+}
+### <<< clock helpers
+
 ### >>> disk prompt helper (tested by tools/tests/test-install-prompts.sh)
 # choose_disk VAR DISK...: ask which of the listed disks to erase, and for a
 # typed YES. A slip (Enter alone, a typo, a partition name, "yes") asks again:
@@ -1206,6 +1246,7 @@ battery_warning
 
 # Check for internet; offline, offer Wi-Fi
 ensure_online
+set_clock
 
 # Install required tools not in base ISO
 if tui_available; then
@@ -1498,6 +1539,7 @@ set -euo pipefail
 log() { printf "\n\033[1;32m[chroot] %s\033[0m\n" "\$*"; }
 $(declare -f install_uefi_boot)
 $(declare -f xorg_keyboard_conf)
+$(declare -f clock_when_online)
 
 # shell variables passed through env from outer script
 : "\${HOSTNAME:?}" "\${NEWUSER:?}" "\${USERPASS:?}" "\${ROOTPASS:?}" "\${HOST_TZ:?}" "\${LOCALE:?}" "\${KEYMAP:?}" "\${FS_TYPE:?}" "\${USE_LUKS:?}" "\${ROOT_MAPPER_NAME:?}" "\${ROOT_UUID:?}" "\${ESP_UUID:?}" "\${BOOTLABEL:?}" "\${BOOT_MODE:?}"
@@ -1543,11 +1585,10 @@ ln -sf /etc/runit/sv/sshd /etc/runit/runsvdir/default/
 ln -sf /etc/runit/sv/openntpd /etc/runit/runsvdir/default/
 ln -sf /etc/runit/sv/cronie /etc/runit/runsvdir/default/
 
-# Make openntpd wait for network before starting
-printf '#!/bin/sh\nip route get 1.1.1.1 >/dev/null 2>&1\n' > /etc/runit/sv/openntpd/check
-chmod +x /etc/runit/sv/openntpd/check
+# openntpd starts before Wi-Fi is up: set the clock once it is.
+clock_when_online /etc/NetworkManager/dispatcher.d/50-aegix-clock
 
-# Sync system clock (ntpd -s is deprecated, use direct date correction)
+# Store the time (set_clock has corrected it) in the hardware clock.
 log "Syncing system clock..."
 hwclock --systohc --utc || true
 
