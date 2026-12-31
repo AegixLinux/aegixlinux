@@ -663,6 +663,7 @@ configure_sudo() {
     echo "%wheel ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/barbs-temp
     echo "%wheel ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
     echo "Defaults editor=/usr/bin/nvim" > /etc/sudoers.d/02-barbs-visudo-editor
+    chmod 440 /etc/sudoers.d/02-barbs-visudo-editor
 }
 
 #==============================================================================

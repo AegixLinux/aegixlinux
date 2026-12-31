@@ -100,6 +100,10 @@ ok "a refused sudo rule is reported, and the working one stays" 'grep -qx state=
 rmdir "$T/e/runit/sv/bluetoothd"; s2; mkdir "$T/e/runit/sv/bluetoothd"
 ok "missing Bluetooth is reported" 'grep -qx state=incomplete "$T/out"'
 
+cs="$(awk '/^configure_sudo\(\)/,/^}/' "$BARBS" | sed "s|/etc/|$T/e/|g")"; bash -c "$cs
+configure_sudo"
+ok "the sudo editor setting has the permissions sudo wants" '[ "$(stat -c %a "$T/e/sudoers.d/02-barbs-visudo-editor")" = 440 ]'
+
 echo "a late failure still reports"
 full
 PATH="$T/cmds:/usr/bin:/bin" BARBS_HOME_BASE="$T/home" /bin/bash -c "
