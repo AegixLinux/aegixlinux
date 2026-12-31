@@ -727,7 +727,18 @@ clientmessage(XEvent *e)
 			setfullscreen(c, (cme->data.l[0] == 1 /* _NET_WM_STATE_ADD    */
 				|| (cme->data.l[0] == 2 /* _NET_WM_STATE_TOGGLE */ && !c->isfullscreen)));
 	} else if (cme->message_type == netatom[NetActiveWindow]) {
-		if (c != selmon->sel && !c->isurgent)
+		/* source 2 is a tool acting for the user (xdotool, wmctrl): go there.
+		 * An application asking for itself only gets marked urgent. */
+		if (cme->data.l[0] == 2 && (c->tags & TAGMASK)) {
+			if (c->mon != selmon) {
+				unfocus(selmon->sel, 0);
+				selmon = c->mon;
+			}
+			if (!ISVISIBLE(c))
+				view(&(Arg){.ui = c->tags & TAGMASK & -(c->tags & TAGMASK)});
+			focus(c);
+			restack(selmon);
+		} else if (c != selmon->sel && !c->isurgent)
 			seturgent(c, 1);
 	}
 }

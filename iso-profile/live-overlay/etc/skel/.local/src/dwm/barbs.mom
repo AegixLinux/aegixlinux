@@ -143,6 +143,8 @@ If you're unfamiliar, it will be fun to wrap your head around how this stack lay
 \f(CWSuper+L\fP \(en listen: ear reads the highlighted text aloud (the first time, it offers to download its voices)
 .ITEM
 \f(CWSuper+c\fP \(en pause or continue the reading
+.ITEM
+\f(CWSuper+/\fP \(en find any Claude session on this computer
 .\".ITEM
 .\"\f(CWSuper+e\fP \(en neomutt (email) \(en Must be first configured by running \f(CWmw add\fP.
 .ITEM

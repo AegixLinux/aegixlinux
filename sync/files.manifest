@@ -262,6 +262,8 @@ never	.local/bin/.vidgrid.bk.20260728
 never	.local/bin/ear-cli
 never	.local/bin/ear
 never	.local/bin/claude
+# ships as the AUR package claude-find
+never	.local/bin/claude-find
 never	.config/go/
 never	.config/yay/
 never	.config/pinentry/
