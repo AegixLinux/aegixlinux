@@ -242,7 +242,7 @@ while :; do
         lock=password; [ -n "${SECS[$i]}" ] || lock=open
         rows+=("$((i + 1))" "$(printf '%-32s  %-6s  %s' "$shown" "$(strength "${SIGNALS[$i]}")" "$lock")")
     done
-    rows+=(rescan "Rescan" hidden "Hidden network" skip "Skip (I will plug in a cable)")
+    rows+=(rescan "Rescan" hidden "Hidden network" skip "Use a network cable instead")
 
     choice="$(ask --notags --ok-button "Choose" --cancel-button "Back" \
         --menu -- "Choose your Wi-Fi network" 20 76 12 "${rows[@]}")" || {

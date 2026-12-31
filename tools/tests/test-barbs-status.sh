@@ -60,7 +60,7 @@ m() {
     $block
     $rb
     ran() { echo \"\$*\" >> $T/ran; }; log_message() { :; }; whiptail() { :; }; error() { exit 1; }; pacman_install() { :; }; curl() { :; }
-    refresh_keys() { ran keys; }; add_user_and_pw() { ran \"user \$(env | grep -c BARBS_PASS || true)\"; }; configure_sudo() { :; }; configure_pacman() { :; }; manual_install() { :; }
+    refresh_keys() { ran keys; }; add_user_and_pw() { ran \"user \$(env | grep -c BARBS_PASS || true)\"; }; configure_sudo() { :; }; configure_pacman() { :; }; limit_downloads() { :; }; manual_install() { :; }
     installation_loop() { ran programs; }; finish_setup() { ran settings; env | grep BARBS_PASS >> $T/ran || true; [ ! -e $T/badset ]; SETUP_STATE=ok; }
     $(sed "s|/root/barbs-status|$T/status|" <<< "$main")
     main" < /dev/null > "$T/out" 2>&1; rc=$?

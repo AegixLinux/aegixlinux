@@ -190,6 +190,15 @@ find_wifi_helper() {
   return 1
 }
 
+# cable_connected: some wired port has a live cable in it.
+cable_connected() {
+  local d
+  for d in "${AEGIX_SYSNET:-/sys/class/net}"/*; do
+    [[ -d "$d/device" && ! -d "$d/wireless" && "$(cat "$d/carrier" 2>/dev/null)" == 1 ]] && return 0
+  done
+  return 1
+}
+
 # ensure_online: return once the internet is reachable. Offline, it opens the
 # Wi-Fi picker; it only stops the installer when the user says so.
 ensure_online() {
@@ -199,6 +208,15 @@ ensure_online() {
     if [[ -z "$helper" ]] || ! tui_available; then
       err "No internet connection detected. Plug in a cable or run nmtui, then run: sh install.sh"
       exit 1
+    fi
+    # A cable that was just plugged in needs a moment; do not ask about Wi-Fi yet.
+    if cable_connected; then
+      TERM=ansi whiptail --title "Aegix Linux" --infobox -- "A network cable is connected. Waiting for it to come online..." 7 66 1>&2 || true
+      waited=$SECONDS
+      while (( SECONDS - waited < ${AEGIX_NET_WAIT:-15} )); do
+        is_online && return 0
+        sleep 1
+      done
     fi
     rc=10
     if (( use_wifi )); then
@@ -212,7 +230,9 @@ ensure_online() {
         # through here needs an answer, and "Stop" always gets out.
         [[ "$rc" == 11 ]] && use_wifi=0
         if ! tui_ask --yes-button "Check again" --no-button "Stop" \
-            --yesno -- "Plug in a network cable, then choose Check again." 8 60; then
+            --yesno -- "Plug in a network cable, then choose Check again.
+
+If the Wi-Fi list comes back, the cable is not working." 10 64; then
           err "No internet connection. To start again, type: sh install.sh"
           exit 1
         fi

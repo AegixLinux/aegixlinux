@@ -306,6 +306,31 @@ $conf
 configure_touchpad; configure_touchpad; echo twice" > "$T/screen" 2>&1
 ok "the touchpad settings can be written twice" 'grep -qx twice "$T/screen" && [ -s "$T/xorg/40-libinput.conf" ]'
 
+echo "a download that stops halfway"
+# A real server that sends half a file and then nothing, and the real makepkg.
+cat > "$T/half.py" <<'Y'
+import socket, sys, threading, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(5); print(s.getsockname()[1], flush=True)
+def serve(c):
+    path = c.recv(4096).split()[1]
+    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n" + b"x" * (200 if b"whole" in path else 100))
+    time.sleep(60)
+while True: threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
+Y
+if command -v makepkg >/dev/null; then
+    python3 "$T/half.py" > "$T/port" & HP=$!; sleep 0.5
+    fn="$(awk '/^limit_downloads\(\)/,/^}/' "$BARBS")"
+    env MAKEPKG_LIMITS="$T/mk.conf" bash -c "GIT_LIMITS=(); $fn
+limit_downloads; echo \"\${GIT_LIMITS[*]}\"" > "$T/out"; sed -i 's/--speed-time 30/--speed-time 3 --retry 0/' "$T/mk.conf"
+    dl() { rm -rf "$T/pk"; mkdir "$T/pk"; printf 'pkgname=t\npkgver=1\npkgrel=1\narch=(any)\nsource=("%s::http://127.0.0.1:%s/%s")\nsha256sums=(SKIP)\n' "$1" "$(cat "$T/port")" "$1" > "$T/pk/PKGBUILD"
+        (cd "$T/pk" && env "$(cat "$T/out")" timeout 25 makepkg --verifysource --nodeps) > "$T/dl.log" 2>&1; rc=$?; }
+    t0=$SECONDS; dl half; ok "gives up by itself, so the install can pause" '[ $rc != 0 ] && [ $rc != 124 ] && [ $((SECONDS - t0)) -lt 20 ]'
+    dl whole; ok "an ordinary download still works" '[ $rc = 0 ] && [ "$(stat -c %s "$T/pk/whole")" = 200 ]'
+    ok "every web download has the limit" '[ "$(bash -c "source $T/mk.conf; printf \"%s\n\" \"\${DLAGENTS[@]}\"" | grep -E "^https?::" | grep -c speed-limit)" = 2 ]'
+    kill "$HP"
+fi
+ok "the limit is set only under the installer" 'grep -q "BARBS_USER:-}\" \] || limit_downloads" "$BARBS"'
+
 echo "wired into install.sh"
 ln() { grep -n -- "$1" "$INSTALL" | head -n 1 | cut -d: -f1; }
 ok "base, desktop, login, finish run in order" '[ "$(ln "^install_base ")" -lt "$(ln "^artix-chroot /mnt")" ] && [ "$(ln "^artix-chroot /mnt")" -lt "$(ln "^desktop_stage /mnt")" ] && [ "$(ln "^desktop_stage /mnt")" -lt "$(ln "^enable_keyring_login\$")" ] && [ "$(ln "^enable_keyring_login\$")" -lt "$(ln "^finish_screen \"\$DESKTOP_STATE\"")" ]'

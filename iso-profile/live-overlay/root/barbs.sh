@@ -206,6 +206,20 @@ stop_offline() {
 # git never asks for a name or password here, and gives up on a download that
 # has stalled for a minute, so a dropped connection is noticed.
 GIT_LIMITS=(GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60)
+# AUR packages download their sources with curl, which waits for ever by
+# default when the connection dies halfway. install.sh can only pause once
+# something has failed. This writes a makepkg configuration, for this install
+# only, that gives up after half a minute without data.
+MAKEPKG_LIMITS="${MAKEPKG_LIMITS:-/tmp/aegix-makepkg.conf}"
+limit_downloads() {
+    cat > "$MAKEPKG_LIMITS" << 'LIMITS'
+source /etc/makepkg.conf
+for _f in /etc/makepkg.conf.d/*.conf; do [ -r "$_f" ] && source "$_f"; done
+DLAGENTS=("${DLAGENTS[@]/ -o %o/ --connect-timeout 20 --speed-limit 1000 --speed-time 30 -o %o}")
+LIMITS
+    chmod 644 "$MAKEPKG_LIMITS"
+    GIT_LIMITS+=("MAKEPKG_CONF=$MAKEPKG_LIMITS")
+}
 git_as_user() { sudo -u "${user_name}" env "${GIT_LIMITS[@]}" git "$@"; }
 
 # Install a package using pacman
@@ -808,6 +822,7 @@ main() {
     # System configuration
     configure_sudo
     configure_pacman
+    [ -z "${BARBS_USER:-}" ] || limit_downloads
 
     # Install AUR helper
     manual_install ${AUR_HELPER} || error "Failed to install AUR helper."

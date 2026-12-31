@@ -10,10 +10,6 @@
 .PRINTSTYLE TYPESET
 .PT_SIZE 12
 .START
-\fIShoutout to Luke Smith whose larbs ministry of magic file this borrows heavily from!\fP
-.SP
-.RULE
-.SP
 .PP
 Start by trying out some key bindings to navigate this document:
 .LI
@@ -37,7 +33,7 @@ Navigate the document with \fBh/j/k/l\fP
 \fBSuper+F1\fP shows this document at any time
 .LIST OFF
 .PP
-Super is the key usually printed with a Windows logo; some keyboards label it Mod, Meta or Command. On Aegix, Caps Lock also works as Super.
+\fBSuper is also called Mod.\fP It is the key usually printed with a Windows logo, or Command on a Mac keyboard. Other guides, and AI assistants, often write Mod: \fBMod+r\fP and \fBSuper+r\fP are the same keys. On Aegix, Caps Lock also works as Super.
 .HEADING 1 "Welcome! Yokoso! Bienvenidos! Willkommen!"
 .HEADING 2 "Principles of the system"
 .LI

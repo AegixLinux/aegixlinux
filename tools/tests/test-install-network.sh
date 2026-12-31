@@ -27,7 +27,7 @@ X
 reset() { rm -f "$T/online" "$T/portal" "$T/helper.log" "$T/helper_works"; : > "$T/helper_rcs"; }
 # gate [ENV=VAL...]: run ensure_online; rc and $T/out
 gate() {
-    env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_NET_WAIT=0 AEGIX_WIFI_HELPER="$T/helper" "$@" timeout 8 bash -c "
+    env PATH="$FAKE_BIN:$PATH" AEGIX_TUI_FORCE=1 AEGIX_NET_WAIT=0 AEGIX_WIFI_HELPER="$T/helper" AEGIX_SYSNET="$T/sysnet" "$@" timeout 8 bash -c "
         set -euo pipefail; IFS=\$'\n\t'
         err() { echo \"ERR: \$*\"; }; warn() { echo \"WARN: \$*\"; }
         $kb
@@ -96,6 +96,15 @@ o() { PATH="$T/nc:$FAKE_BIN:$PATH" bash -c "$block
 is_online"; }
 ok "a dead name server is not online, even when ping works" '! o'
 rm "$T/nodns"; ok "ping and names together are" 'o'
+
+echo "a network cable"
+mkdir -p "$T/sysnet/eth0/device" "$T/sysnet/wlan0/device" "$T/sysnet/wlan0/wireless" "$T/sysnet/lo"; echo 1 > "$T/sysnet/wlan0/carrier"; echo 1 > "$T/sysnet/lo/carrier"
+echo 1 > "$T/sysnet/eth0/carrier"; reset; tui_script; (sleep 1.5; touch "$T/online") & gate AEGIX_NET_WAIT=5; wait
+ok "a cable that needs a moment is waited for, no Wi-Fi list" '[ $rc = 0 ] && [ "$(runs)" = 0 ] && tui_saw "cable is connected" && grep -q CONTINUED "$T/out"'
+echo 0 > "$T/sysnet/eth0/carrier"; reset; touch "$T/helper_works"; echo 0 > "$T/helper_rcs"; tui_script; gate AEGIX_NET_WAIT=5
+ok "no live cable: straight to the Wi-Fi list" '[ "$(runs)" = 1 ] && ! tui_saw "cable is connected"'
+echo 1 > "$T/sysnet/eth0/carrier"; reset; touch "$T/helper_works"; echo 0 > "$T/helper_rcs"; tui_script; gate AEGIX_NET_WAIT=1
+ok "a cable without internet: Wi-Fi is still offered" '[ $rc = 0 ] && [ "$(runs)" = 1 ]'
 
 echo "wired into install.sh"
 ok "old hard stop is gone"                     '! grep -qF "error_exit \"No internet connection detected\"" "$INSTALL"'
